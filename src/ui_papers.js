@@ -52,11 +52,44 @@
       .paper-table { border-collapse: collapse; min-width: 760px; width: 100%; background: var(--panel); font-size: 13.5px; }
       .paper-table th, .paper-table td { border: 1px solid var(--line); padding: 8px 10px; text-align: center; font-variant-numeric: tabular-nums; }
       .paper-table th { background: var(--grid); font-weight: 600; }
+      .paper-table.compact th, .paper-table.compact td { padding: 6px 7px; font-size: 12.5px }
       .paper-table tr.ours { background: var(--tint); }
       .paper-table td:first-child, .paper-table th:first-child { text-align: left; }
+      .paper-toc { border: 1px solid var(--line); background: var(--panel); border-radius: 12px; padding: 14px 18px 12px; max-width: 78ch; }
+      .paper-toc > b { font: 600 12px var(--f-mono); letter-spacing: .06em; color: var(--warn); text-transform: uppercase }
+      .paper-toc ol { margin: 8px 0 0; padding: 0; list-style: none; columns: 2; column-gap: 30px; font-size: 13.5px; line-height: 1.85 }
+      .paper-toc li { break-inside: avoid; margin: 0 }
+      .paper-toc a { color: var(--soft); text-decoration: none }
+      .paper-toc a:hover { color: var(--accent) }
+      .paper-part { display: flex; align-items: center; gap: 10px; margin: 30px 0 0; color: var(--soft); font: 600 12px var(--f-mono); letter-spacing: .08em; text-transform: uppercase }
+      .paper-part span { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--line); color: var(--accent); font-size: 11px; letter-spacing: 0 }
+      .paper-part::after { content: ""; flex: 1; height: 1px; background: var(--line) }
+      .paper-body .formula { max-width: 78ch }
+      .paper-body .formula .katex-display { margin: 0 }
+      .paper-body .formula .katex { font-size: 1.04em }
+      @media (max-width: 620px) { .paper-toc ol { columns: 1 } }
       @media (max-width: 700px) { .paper-gallery { grid-template-columns: 1fr; } .paper-gallery .paper-figure figcaption { min-height: 0; } }
       @media (max-width: 560px) { .paper-diagram { grid-template-columns: 1fr; } .paper-diagram .arr { transform: rotate(90deg); text-align: center; } .paper-equation { font-size: 15px; padding: 12px; } }
     `;
     document.head.appendChild(style);
   }
 })();
+
+/* Per-page contents for the paper pages: number the sections, give them ids, list them after the header strip. */
+K.paperToc = function (host) {
+  if (!host) return;
+  const hs = [...host.querySelectorAll('.paper-section h2')];
+  if (!hs.length) return;
+  const items = hs.map((h, i) => {
+    const id = 'sec-' + (i + 1);
+    h.id = id;
+    return { id, text: h.textContent.trim() };
+  });
+  const nav = document.createElement('div');
+  nav.className = 'paper-toc';
+  nav.setAttribute('role', 'navigation');
+  nav.setAttribute('aria-label', '本页目录');
+  nav.innerHTML = '<b>本页目录</b><ol>' + items.map(it => '<li><a href="#' + it.id + '">' + it.text + '</a></li>').join('') + '</ol>';
+  const slot = host.querySelector('#paper-toc');
+  if (slot) slot.replaceWith(nav); else host.prepend(nav);
+};

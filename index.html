@@ -2579,6 +2579,477 @@ svg.scope .pn-area { fill: var(--panel) }
   };
 })();
 
+/* Interactive formula labs for the paper detail pages.
+   Each lab is a K.demo block: sliders on the left, a canvas that redraws on input. The maths on screen is the paper's
+   own equation; where a curve is illustrative (not measured) the hint says so. */
+(() => {
+  const TAU = Math.PI * 2, DEG = Math.PI / 180;
+
+  /* a canvas keeps the theme it was painted in: repaint every live lab when the colour scheme flips */
+  const redraws = new Set();
+  (() => {
+    const mq = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)');
+    if (!mq) return;
+    const on = () => redraws.forEach(fn => { try { fn(); } catch (e) { } });
+    if (mq.addEventListener) mq.addEventListener('change', on); else if (mq.addListener) mq.addListener(on);
+  })();
+
+  /* one demo + canvas + controls; redraw only when an input changed or the column resized */
+  function lab(host, title, hint, h, draw) {
+    const d = K.demo(host, '动手', title, hint);
+    const cv = K.canvas(d, 0, h);
+    const ctl = K.box(d, 'controls');
+    let dirty = true, lastW = -1;
+    const api = { d, cv, ctl, redraw() { dirty = true; } };
+    redraws.add(api.redraw);
+    K.loop(() => {
+      if (!d.offsetParent) return;
+      const w = cv.wrap.clientWidth || 600;
+      if (!dirty && w === lastW) return;
+      lastW = w; dirty = false;
+      const o = cv.fit(), c = K.col();
+      o.ctx.fillStyle = c.panel; o.ctx.fillRect(0, 0, o.w, o.h);
+      draw(o.ctx, o.w, o.h, api, c);
+    });
+    return api;
+  }
+
+  function put(ctx, s, x, y, color, font, align) {
+    ctx.save();
+    ctx.fillStyle = color;
+    ctx.font = font || '12px "Noto Sans SC", sans-serif';
+    ctx.textAlign = align || 'left';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText(s, x, y);
+    ctx.restore();
+  }
+  function bar(ctx, x, y, w, h, color, r) {
+    if (w <= 0 || h <= 0) return;
+    const rr = Math.min(r == null ? 5 : r, h / 2, w / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + rr, y); ctx.lineTo(x + w - rr, y); ctx.quadraticCurveTo(x + w, y, x + w, y + rr);
+    ctx.lineTo(x + w, y + h - rr); ctx.quadraticCurveTo(x + w, y + h, x + w - rr, y + h);
+    ctx.lineTo(x + rr, y + h); ctx.quadraticCurveTo(x, y + h, x, y + h - rr);
+    ctx.lineTo(x, y + rr); ctx.quadraticCurveTo(x, y, x + rr, y); ctx.closePath();
+    ctx.fillStyle = color; ctx.fill();
+  }
+  const pct = v => Math.round(v * 100) + '%';
+
+  /* ---------- paper 2 · Hwangbo 2017 ---------- */
+
+  /* 1. cost weights: r_t = 4e-3|p| + 2e-4|a| + 3e-4|w| + 5e-4|v| */
+  K.paperLabCost = function (host) {
+    const WP = 4e-3, WA = 2e-4, WW = 3e-4, WV = 5e-4;
+    const st = { p: 1, v: 0.5, w: 1, a: 0.5 };
+    const api = lab(host, '代价函数配比器：位置项为什么压倒一切',
+      '拖动四个量，看每一步的代价 r<sub>t</sub> 里四个权重各占多少。论文的系数是固定的，你能调的是“飞机此刻处在什么状态”。', 250,
+      (ctx, W, H, self, c) => {
+        const terms = [
+          { k: '位置 ‖p‖', v: WP * st.p, col: c.acc, txt: '4×10⁻³ · ' + st.p.toFixed(2) + ' m' },
+          { k: '线速度 ‖v‖', v: WV * st.v, col: c.b, txt: '5×10⁻⁴ · ' + st.v.toFixed(2) + ' m/s' },
+          { k: '角速度 ‖ω‖', v: WW * st.w, col: c.warn, txt: '3×10⁻⁴ · ' + st.w.toFixed(2) + ' rad/s' },
+          { k: '动作 ‖a‖', v: WA * st.a, col: c.soft, txt: '2×10⁻⁴ · ' + st.a.toFixed(1) + ' N' },
+        ];
+        const total = terms.reduce((s, t) => s + t.v, 0) || 1e-9;
+        const x0 = 18, bw = W - 36, y0 = 26, bh = 34;
+        let x = x0;
+        terms.forEach(t => {
+          const w = Math.max(0, t.v / total * bw);
+          bar(ctx, x, y0, w, bh, t.col, 4);
+          x += w;
+        });
+        ctx.strokeStyle = c.line; ctx.lineWidth = 1;
+        ctx.strokeRect(x0, y0, bw, bh);
+        put(ctx, '每步代价 r_t = ' + total.toFixed(5), x0, y0 - 10, c.ink, '600 13px "JetBrains Mono", monospace');
+        terms.forEach((t, i) => {
+          const y = y0 + bh + 30 + i * 26;
+          ctx.fillStyle = t.col; ctx.fillRect(x0, y - 9, 10, 10);
+          put(ctx, t.k, x0 + 16, y, c.ink, '13px "Noto Sans SC", sans-serif');
+          put(ctx, t.txt, x0 + 110, y, c.soft, '12px "JetBrains Mono", monospace');
+          put(ctx, pct(t.v / total), W - 18, y, t.col, '600 13px "JetBrains Mono", monospace', 'right');
+        });
+        put(ctx, '位置项占 ' + pct(terms[0].v / total) + '：只要还有 1 m 的偏差，其它三项加起来也很难撼动它。',
+          x0, H - 10, c.soft, '12.5px "Noto Sans SC", sans-serif');
+      });
+    const add = (id, label, key, min, max, step, value) => {
+      const s = K.slider(api.ctl, { id, label, min, max, step, value, fmt: v => v.toFixed(2) });
+      s.el.querySelector('input').addEventListener('input', () => { st[key] = s.v; api.redraw(); });
+    };
+    add('p2c-p', '位置误差 ‖p‖', 'p', 0, 3, 0.05, 1);
+    add('p2c-v', '线速度 ‖v‖', 'v', 0, 3, 0.05, 0.5);
+    add('p2c-w', '角速度 ‖ω‖', 'w', 0, 5, 0.1, 1);
+    add('p2c-a', '动作 ‖a‖（推力）', 'a', 0, 5, 0.1, 0.5);
+    const preset = (p, v, w, a) => { st.p = p; st.v = v; st.w = w; st.a = a; api.redraw(); };
+    const br = K.box(api.ctl, 'btnrow');
+    K.btn(br, '悬停微抖', () => preset(0.02, 0.1, 0.5, 0.2));
+    K.btn(br, '高速穿过', () => preset(0.3, 3, 4, 3));
+    K.btn(br, '回到原点', () => preset(0.1, 0.05, 0.2, 0.2));
+    return api;
+  };
+
+  /* 2. state representation: matrix / quaternion / euler */
+  K.paperLabAttitude = function (host) {
+    const st = { mode: 'mat', th: 135 };
+    const api = lab(host, '姿态怎么喂给网络：9 个数、4 个数、3 个数',
+      '拖动角度：同一个旋转，三种表示。四元数在 180° 之后会同时出现 q 与 −q 两个输入；旋转矩阵只有一种写法，但要用 9 个数。', 270,
+      (ctx, W, H, self, c) => {
+        const th = st.th * DEG;
+        const cx = Math.min(150, Math.max(110, W * 0.2)), cy = H * 0.44;
+        // world frame
+        ctx.save(); ctx.globalAlpha = 0.45; ctx.strokeStyle = c.soft; ctx.lineWidth = 1.2;
+        ctx.beginPath(); ctx.moveTo(cx - 84, cy); ctx.lineTo(cx + 84, cy);
+        ctx.moveTo(cx, cy - 84); ctx.lineTo(cx, cy + 84); ctx.stroke(); ctx.restore();
+        // body, rotated about the vertical (yaw)
+        ctx.save(); ctx.translate(cx, cy); ctx.rotate(th);
+        ctx.strokeStyle = c.soft; ctx.lineWidth = 5; ctx.lineCap = 'round';
+        [Math.PI / 4, 3 * Math.PI / 4, 5 * Math.PI / 4, 7 * Math.PI / 4].forEach(a => {
+          ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(Math.cos(a) * 46, Math.sin(a) * 46); ctx.stroke();
+          ctx.beginPath(); ctx.arc(Math.cos(a) * 54, Math.sin(a) * 54, 14, 0, TAU);
+          ctx.strokeStyle = c.acc; ctx.lineWidth = 2.4; ctx.stroke();
+          ctx.strokeStyle = c.soft; ctx.lineWidth = 5;
+        });
+        ctx.fillStyle = c.ink; ctx.fillRect(-8, -8, 16, 16);
+        ctx.fillStyle = c.warn; ctx.beginPath(); ctx.moveTo(0, -19); ctx.lineTo(-6, -7); ctx.lineTo(6, -7); ctx.closePath(); ctx.fill();
+        ctx.restore();
+        // angle arc
+        ctx.strokeStyle = c.warn; ctx.lineWidth = 1.4; ctx.setLineDash([3, 3]);
+        ctx.beginPath(); ctx.arc(cx, cy, 76, 0, th, th > 0); ctx.stroke(); ctx.setLineDash([]);
+        put(ctx, 'θ = ' + st.th.toFixed(0) + '°', cx + 84, cy - 84, c.warn, '600 12px "JetBrains Mono", monospace', 'center');
+
+        const x = Math.min(300, Math.max(232, W * 0.42));
+        if (st.mode === 'mat') {
+          const co = Math.cos(th), si = Math.sin(th);
+          const m = [co, 0, si, 0, 1, 0, -si, 0, co];
+          put(ctx, '旋转矩阵 R（9 个数）', x, 30, c.ink, '600 13px "Noto Sans SC", sans-serif');
+          for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) {
+            const v = m[i * 3 + j], bx = x + j * 78, by = 48 + i * 34;
+            ctx.strokeStyle = c.line; ctx.lineWidth = 1; ctx.strokeRect(bx, by, 70, 28);
+            put(ctx, (v >= 0 ? ' ' : '') + v.toFixed(2), bx + 35, by + 19, v < -1e-6 ? c.warn : c.ink, '12.5px "JetBrains Mono", monospace', 'center');
+          }
+          put(ctx, '同一个旋转只有一种写法；冗余 6 个自由度，换来连续。', x, 48 + 3 * 34 + 18, c.soft, '12.5px "Noto Sans SC", sans-serif');
+        } else if (st.mode === 'quat') {
+          const q = [Math.cos(th / 2), 0, Math.sin(th / 2), 0];
+          put(ctx, '单位四元数 q（4 个数）', x, 30, c.ink, '600 13px "Noto Sans SC", sans-serif');
+          ['w', 'x', 'y', 'z'].forEach((n, i) => {
+            const bx = x + i * 86;
+            ctx.strokeStyle = c.line; ctx.lineWidth = 1; ctx.strokeRect(bx, 48, 78, 28);
+            put(ctx, q[i].toFixed(2), bx + 39, 67, q[i] < -1e-6 ? c.warn : c.ink, '12.5px "JetBrains Mono", monospace', 'center');
+            put(ctx, n, bx + 39, 92, c.soft, '12px "JetBrains Mono", monospace', 'center');
+          });
+          const flip = st.th > 180;
+          put(ctx, 'q = (cos θ/2, 0, sin θ/2, 0)' + (flip ? '，w < 0' : ''), x, 124, c.ink, '12.5px "JetBrains Mono", monospace');
+          put(ctx, flip ? 'θ > 180°：q 与 −q 是同一个旋转，两套符号都得学。' : 'θ ≤ 180°：还没翻转，但这只是 S³ 的一半。',
+            x, 148, flip ? c.warn : c.soft, '12.5px "Noto Sans SC", sans-serif');
+        } else {
+          put(ctx, '欧拉角（3 个数）', x, 30, c.ink, '600 13px "Noto Sans SC", sans-serif');
+          const e = [0, 0, st.th];
+          ['滚转 φ', '俯仰 θ', '偏航 ψ'].forEach((n, i) => {
+            const bx = x + i * 86;
+            ctx.strokeStyle = c.line; ctx.lineWidth = 1; ctx.strokeRect(bx, 48, 78, 28);
+            put(ctx, e[i].toFixed(0) + '°', bx + 39, 67, c.ink, '12.5px "JetBrains Mono", monospace', 'center');
+            put(ctx, n, bx + 39, 92, c.soft, '12px "Noto Sans SC", sans-serif', 'center');
+          });
+          put(ctx, 'ψ = 360° 与 ψ = 0° 是同一个姿态，数值却跳回 0。', x, 124, c.soft, '12.5px "Noto Sans SC", sans-serif');
+          put(ctx, '俯仰到 ±90° 时，滚转与偏航无法区分（万向锁）。', x, 148, c.warn, '12.5px "Noto Sans SC", sans-serif');
+        }
+      });
+    K.seg(api.ctl, {
+      label: '姿态表示', options: [['mat', '旋转矩阵 9'], ['quat', '四元数 4'], ['euler', '欧拉角 3']], value: 'mat',
+      on: v => { st.mode = v; api.redraw(); }
+    });
+    const s = K.slider(api.ctl, { id: 'p2-at-th', label: '绕机体 z 轴转 θ', min: 0, max: 360, step: 1, value: 135, fmt: v => v.toFixed(0) + '°' });
+    s.el.querySelector('input').addEventListener('input', () => { st.th = s.v; api.redraw(); });
+    return api;
+  };
+
+  /* 3. PD scaffold torque */
+  K.paperLabPD = function (host) {
+    const st = { th: 90, w: 2.5, z: false };
+    const api = lab(host, 'PD 脚手架：力矩与角度成正比',
+      '拖动姿态误差与角速度：这是训练时那个辅助 PD 的输出。它没有饱和、没有记忆，只是把角度和角速度线性换成力矩。', 280,
+      (ctx, W, H, self, c) => {
+        const kp = 0.2, kd = 0.06, sc = st.z ? 1 / 6 : 1;
+        const series = [
+          { pts: [...Array(37)].map((_, i) => { const d = i * 5; return [d, (kp * d * DEG + kd * st.w) * sc]; }), color: c.acc, label: 'ω = ' + st.w.toFixed(1) + ' rad/s', w: 2.6 },
+          { pts: [...Array(37)].map((_, i) => { const d = i * 5; return [d, kp * d * DEG * sc]; }), color: c.soft, label: 'ω = 0（只有 P）', w: 1.6, dash: [4, 4] },
+        ];
+        const ymax = st.z ? 0.19 : 1;
+        const p = K.plot(ctx, 0, 0, W, H - 8, {
+          x: [-4, 184], y: [0, ymax], title: 'PD 输出的力矩大小 |τ_b|', unit: 'N·m',
+          series, hl: []
+        });
+        const v = (kp * st.th * DEG + kd * st.w) * sc;
+        ctx.beginPath(); ctx.arc(p.X(st.th), p.Y(v), 5, 0, TAU); ctx.fillStyle = c.warn; ctx.fill();
+        ctx.strokeStyle = c.warn; ctx.setLineDash([4, 4]); ctx.lineWidth = 1.2;
+        ctx.beginPath(); ctx.moveTo(p.X(st.th), p.Y(v)); ctx.lineTo(p.X(st.th), p.pb); ctx.stroke(); ctx.setLineDash([]);
+        put(ctx, '当前 θ = ' + st.th.toFixed(0) + '° → ' + v.toFixed(2) + ' N·m', Math.min(p.X(st.th) + 12, W - 200), p.Y(v) - 22, c.warn, '600 12px "JetBrains Mono", monospace');
+      });
+    const s1 = K.slider(api.ctl, { id: 'p2-pd-th', label: '姿态误差 θ', min: 0, max: 180, step: 1, value: 90, fmt: v => v.toFixed(0) + '°' });
+    s1.el.querySelector('input').addEventListener('input', () => { st.th = s1.v; api.redraw(); });
+    const s2 = K.slider(api.ctl, { id: 'p2-pd-w', label: '角速度 ω', min: 0, max: 8, step: 0.2, value: 2.5, fmt: v => v.toFixed(1) + ' rad/s' });
+    s2.el.querySelector('input').addEventListener('input', () => { st.w = s2.v; api.redraw(); });
+    K.seg(api.ctl, { label: '作用轴', options: [['x', '滚转 / 俯仰'], ['z', '偏航（增益 ×1/6）']], value: 'x', on: v => { st.z = v === 'z'; api.redraw(); } });
+    return api;
+  };
+
+  /* 4. trust region: per-sample update clipping */
+  K.paperLabTrust = function (host) {
+    const st = { delta: 0.35, noise: 1 };
+    const base = [0.18, 0.42, 0.31, 0.95, 0.52, 1.35, 0.27, 0.70, 0.38, 0.60, 1.05, 0.24];
+    const api = lab(host, '信任域：为什么每一步要限幅',
+      '每个样本都有自己的自然梯度 n<sub>k</sub>，范数差别很大。δ 决定单个样本最多能贡献多少：被截断的样本不再“一票决定”这一次更新。', 250,
+      (ctx, W, H, self, c) => {
+        const lim = Math.sqrt(st.delta) * 1.2;
+        const vals = base.map(v => v * st.noise);
+        const bw = (W - 60) / vals.length;
+        const baseY = H - 46, top = 30;
+        const ymax = Math.max(lim, ...vals) * 1.1;
+        const Y = v => baseY - (v / ymax) * (baseY - top);
+        vals.forEach((v, i) => {
+          const x = 40 + i * bw + bw * 0.16, w = bw * 0.68;
+          const over = v > lim;
+          bar(ctx, x, Y(Math.min(v, lim)), w, baseY - Y(Math.min(v, lim)), over ? c.bad : c.acc, 3);
+          if (over) {
+            const hh = Y(lim) - Y(v);
+            ctx.fillStyle = c.bad; ctx.globalAlpha = 0.25; ctx.fillRect(x, Y(v), w, hh); ctx.globalAlpha = 1;
+            ctx.strokeStyle = c.bad; ctx.setLineDash([3, 3]); ctx.strokeRect(x, Y(v), w, hh); ctx.setLineDash([]);
+          }
+        });
+        ctx.strokeStyle = c.warn; ctx.lineWidth = 1.5; ctx.setLineDash([5, 4]);
+        ctx.beginPath(); ctx.moveTo(34, Y(lim)); ctx.lineTo(W - 14, Y(lim)); ctx.stroke(); ctx.setLineDash([]);
+        put(ctx, '允许的步长上限 √(δ·度量)', 40, Y(lim) - 8, c.warn, '12px "JetBrains Mono", monospace');
+        const cut = vals.filter(v => v > lim).length;
+        put(ctx, cut + ' / ' + vals.length + ' 个样本被截断', W - 14, 20, cut ? c.bad : c.ok, '600 13px "JetBrains Mono", monospace', 'right');
+        put(ctx, 'δ = ' + st.delta.toFixed(2) + '：' + (cut > 6 ? '步子很小，稳但慢' : cut > 2 ? '大部分样本都放行' : '几乎不限制，可能一步跨太远'),
+          W / 2, H - 16, c.soft, '12.5px "Noto Sans SC", sans-serif', 'center');
+      });
+    const s1 = K.slider(api.ctl, { id: 'p2-trust-d', label: '信任域半径 δ', min: 0.05, max: 3, step: 0.05, value: 0.35, fmt: v => v.toFixed(2) });
+    s1.el.querySelector('input').addEventListener('input', () => { st.delta = s1.v; api.redraw(); });
+    const s2 = K.slider(api.ctl, { id: 'p2-trust-n', label: '噪声幅度（梯度尺度）', min: 0.2, max: 2, step: 0.05, value: 1, fmt: v => v.toFixed(2) + '×' });
+    s2.el.querySelector('input').addEventListener('input', () => { st.noise = s2.v; api.redraw(); });
+    return api;
+  };
+
+  /* 5. failure grid: 100 random initial states */
+  K.paperLabFail = function (host) {
+    const d = K.demo(host, '动手', '100 次随机初始状态：4 个红点对 71 个红点',
+      '随机把四旋翼丢到 100 个初始状态，看它能不能回到原点。切换控制器、重播一次“试验”。', '');
+    const cv = K.canvas(d, 0, 280);
+    const ctl = K.box(d, 'controls');
+    const st = { who: 'ours', t0: 0 };
+    let lastW = -1, last = 0, need = true;
+    const failSets = {
+      ours: [3, 17, 46, 78],
+      mpc: [2, 5, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 22, 24, 25, 27, 28, 29, 31, 33, 34, 35, 37, 38, 39, 41, 42, 43, 44, 45, 47, 48, 49, 51, 52, 53, 54, 55, 56, 57, 58, 59, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90],
+    };
+    const draw = (t) => {
+      const o = cv.fit(), ctx = o.ctx, c = K.col(), W = o.w, H = o.h;
+      ctx.fillStyle = c.panel; ctx.fillRect(0, 0, W, H);
+      const fail = new Set(failSets[st.who]);
+      const cols = 10, pad = 24;
+      const gx = (W - pad * 2) / cols, gy = (H - 84) / cols;
+      const n = Math.min(1, t / 1.6), shown = Math.round(100 * n);
+      for (let i = 0; i < 100; i++) {
+        const r = Math.floor(i / cols), k = i % cols;
+        const x = pad + k * gx + gx / 2, y = 26 + r * gy + gy / 2;
+        ctx.beginPath(); ctx.arc(x, y, Math.min(12, gy * 0.34), 0, TAU);
+        if (i >= shown) { ctx.fillStyle = c.grid; ctx.fill(); continue; }
+        ctx.fillStyle = fail.has(i) ? c.bad : c.ok; ctx.fill();
+      }
+      const done = shown >= 100;
+      const label = st.who === 'ours' ? '本文策略' : '线性 MPC';
+      put(ctx, label + ' · 触碰地面 = 失败', pad, 16, c.ink, '600 13px "Noto Sans SC", sans-serif');
+      put(ctx, (done ? (st.who === 'ours' ? '4' : '71') : Math.round((st.who === 'ours' ? 4 : 71) * n)) + ' / 100 失败',
+        W - pad, 16, done ? c.bad : c.soft, '600 13px "JetBrains Mono", monospace', 'right');
+      put(ctx, '姿态在 SO(3) 均匀采样，位置 / 速度 / 角速度在 [−1, 1] 均匀采样', pad, H - 14, c.soft, '12px "Noto Sans SC", sans-serif');
+    };
+    K.loop(() => {
+      if (!d.offsetParent) return;
+      const w = cv.wrap.clientWidth || 600;
+      const t = (performance.now() - st.t0) / 1000;
+      const changed = w !== lastW || (need && t !== last);
+      lastW = w; last = t;
+      if (!changed) return;
+      if (t > 1.7) need = false;
+      draw(t);
+    });
+    K.seg(ctl, {
+      label: '控制器', options: [['ours', '本文策略'], ['mpc', '线性 MPC']], value: 'ours',
+      on: v => { st.who = v; st.t0 = performance.now(); need = true; }
+    });
+    const br = K.box(ctl, 'btnrow');
+    K.btn(br, '重播 100 次', () => { st.t0 = performance.now(); need = true; });
+    st.t0 = performance.now();
+    return d;
+  };
+
+  /* ---------- paper 3 · Molchanov 2019 ---------- */
+
+  /* 1. normalized thrust → force, per airframe */
+  K.paperLabThrust = function (host) {
+    const craft = {
+      cf: { name: 'Crazyflie 2.0', m: 0.033, r: 1.9 },
+      sm: { name: 'Small', m: 0.073, r: 2.0 },
+      me: { name: 'Medium', m: 0.124, r: 2.7 },
+    };
+    const st = { a: 0, who: 'cf' };
+    const api = lab(host, '一个动作，三架飞机：归一化推力怎么变成力',
+      '拖动网络输出 a（−1…1），它被映射成 f̂ = (a+1)/2，再变成推力。看同一个指令在三架推重比不同的飞机上是什么效果。', 300,
+      (ctx, W, H, self, c) => {
+        const fhat = (st.a + 1) / 2, uhat = Math.sqrt(fhat);
+        const fmax = who => 0.25 * 9.81 * who.m * who.r;
+        const who = craft[st.who];
+        const series = [
+          { pts: [[0, 0], [1, fmax(craft.me)]], color: c.b, label: 'Medium 124 g' },
+          { pts: [[0, 0], [1, fmax(craft.sm)]], color: c.warn, label: 'Small 73 g' },
+          { pts: [[0, 0], [1, fmax(craft.cf)]], color: c.acc, label: 'CF 33 g' },
+        ];
+        const p = K.plot(ctx, 0, 0, W, H - 46, {
+          x: [-0.02, 1.02], y: [0, 0.9], title: '归一化推力 f̂ → 单桨推力 f', unit: 'N',
+          series, xfmt: v => v.toFixed(2), hl: []
+        });
+        // hover line for the selected airframe
+        const hover = who.m * 9.81 / 4;
+        ctx.strokeStyle = c.ink; ctx.setLineDash([5, 4]); ctx.lineWidth = 1.2;
+        ctx.beginPath(); ctx.moveTo(p.pl, p.Y(hover)); ctx.lineTo(p.pr, p.Y(hover)); ctx.stroke(); ctx.setLineDash([]);
+        put(ctx, who.name + ' 悬停 ' + hover.toFixed(3) + ' N', p.pr - 6, p.Y(hover) + 17, c.ink, '11.5px "Noto Sans SC", sans-serif', 'right');
+        ['cf', 'sm', 'me'].forEach(k => {
+          const w = craft[k], f = fmax(w) * fhat;
+          ctx.beginPath(); ctx.arc(p.X(fhat), p.Y(f), k === st.who ? 5 : 3.5, 0, TAU);
+          ctx.fillStyle = k === st.who ? c.ink : c.soft; ctx.globalAlpha = k === st.who ? 1 : 0.7; ctx.fill(); ctx.globalAlpha = 1;
+        });
+        const f = fmax(who) * fhat;
+        put(ctx, 'f̂ = ' + fhat.toFixed(2) + '　û = ' + uhat.toFixed(2) + '　f = ' + f.toFixed(3) + ' N',
+          p.pl, H - 26, c.ink, '12.5px "JetBrains Mono", monospace');
+        put(ctx, f < hover - 1e-4 ? '↑ 不足：飞机会往下掉' : f > hover * 1.02 ? '↑ 富余：飞机会爬升' : '≈ 刚好悬停',
+          p.pl, H - 8, f < hover - 1e-4 ? c.bad : f > hover * 1.02 ? c.ok : c.acc, '600 12.5px "Noto Sans SC", sans-serif');
+      });
+    const s = K.slider(api.ctl, { id: 'p3-th-a', label: '网络输出 a', min: -1, max: 1, step: 0.01, value: 0, fmt: v => v.toFixed(2) });
+    s.el.querySelector('input').addEventListener('input', () => { st.a = s.v; api.redraw(); });
+    K.seg(api.ctl, {
+      label: '当前飞机（悬停线）', options: [['cf', 'CF 33 g'], ['sm', 'Small 73 g'], ['me', 'Medium 124 g']], value: 'cf',
+      on: v => { st.who = v; api.redraw(); }
+    });
+    return api;
+  };
+
+  /* 2. motor lag */
+  K.paperLabLag = function (host) {
+    const st = { T: 0.15, dt: 0.005 };
+    const api = lab(host, '电机滞后：T 决定了策略“等多久”',
+      '拖动 2% 调节时间 T：这是一阶低通 û′ 的阶跃响应（由 Eq. 7 递推，不是实测曲线）。T 越大，网络下完指令后要等得越久。', 280,
+      (ctx, W, H, self, c) => {
+        const N = Math.round(0.8 / st.dt), pts = [];
+        let u = 0;
+        for (let i = 0; i <= N; i++) {
+          const t = i * st.dt;
+          pts.push([t, u]);
+          u = (4 * st.dt / st.T) * (1 - u) + u;
+        }
+        const p = K.plot(ctx, 0, 0, W, H - 46, {
+          x: [-0.02, 0.84], y: [0, 1.08], title: '阶跃命令下的归一化转速 û′', unit: '',
+          series: [{ pts, color: c.acc, label: 'T = ' + st.T.toFixed(2) + ' s', w: 2.6 }],
+          hl: [{ v: 0.98, color: c.warn }]
+        });
+        put(ctx, '2% 误差带', p.pl + 6, p.Y(0.98) - 5, c.warn, '11.5px "Noto Sans SC", sans-serif');
+        let ts = 0;
+        for (let i = 0; i < pts.length; i++) if (Math.abs(1 - pts[i][1]) < 0.02) { ts = pts[i][0]; break; }
+        ctx.strokeStyle = c.warn; ctx.setLineDash([4, 4]); ctx.lineWidth = 1.2;
+        ctx.beginPath(); ctx.moveTo(p.X(ts), p.pt); ctx.lineTo(p.X(ts), p.pb); ctx.stroke(); ctx.setLineDash([]);
+        put(ctx, '≈ ' + ts.toFixed(2) + ' s 进入 2% 带（定义上 T ≈ ' + st.T.toFixed(2) + ' s）', p.pl, H - 8, c.warn, '600 12px "JetBrains Mono", monospace');
+      });
+    const s1 = K.slider(api.ctl, { id: 'p3-lag-T', label: '2% 调节时间 T', min: 0.02, max: 0.5, step: 0.01, value: 0.15, fmt: v => v.toFixed(2) + ' s' });
+    s1.el.querySelector('input').addEventListener('input', () => { st.T = s1.v; api.redraw(); });
+    K.seg(api.ctl, {
+      label: '仿真步长 dt', options: [['0.005', '5 ms（200 Hz）'], ['0.01', '10 ms（100 Hz）']], value: '0.005',
+      on: v => { st.dt = +v; api.redraw(); }
+    });
+    return api;
+  };
+
+  /* 3. alpha_omega ablation */
+  K.paperLabAlpha = function (host) {
+    const st = { aw: 0.1 };
+    const sim = [[0.05, 0.05], [0.1, 0.05], [0.25, 0.05], [0.5, 0.08]];
+    const real = [[0.05, 0.14], [0.1, 0.09], [0.25, 0.21], [0.5, 0.30]];
+    const interp = (arr, x) => {
+      for (let i = 0; i < arr.length - 1; i++) {
+        if (x >= arr[i][0] && x <= arr[i + 1][0]) {
+          const k = (x - arr[i][0]) / (arr[i + 1][0] - arr[i][0]);
+          return arr[i][1] + k * (arr[i + 1][1] - arr[i][1]);
+        }
+      }
+      return null;
+    };
+    const api = lab(host, 'α<sub>ω</sub> 扫描：仿真最优 0.25，真机最优 0.1',
+      '拖动角速度权重：橙色是 RotorS 仿真的悬停误差，蓝色是 Crazyflie 真机。两端（0 和 1.0）训练直接失败。', 290,
+      (ctx, W, H, self, c) => {
+        const p = K.plot(ctx, 0, 0, W, H - 46, {
+          x: [-0.03, 1.08], y: [0, 0.36], title: '悬停平均位置误差 e_h', unit: 'm',
+          series: [
+            { pts: sim, color: c.warn, label: 'RotorS 仿真', w: 2.2 },
+            { pts: real, color: c.acc, label: 'Crazyflie 真机', w: 2.6 },
+          ], xfmt: v => v.toFixed(2), hl: []
+        });
+        // failure zones, clipped to the plot box
+        ctx.save(); ctx.beginPath(); ctx.rect(p.pl, p.pt - 2, p.pr - p.pl, p.pb - p.pt + 4); ctx.clip();
+        ctx.fillStyle = c.bad; ctx.globalAlpha = 0.12;
+        ctx.fillRect(p.pl, p.pt - 2, p.X(0.05) - p.pl, p.pb - p.pt + 4);
+        ctx.fillRect(p.X(1.0), p.pt - 2, p.pr - p.X(1.0) + 2, p.pb - p.pt + 4);
+        ctx.globalAlpha = 1; ctx.restore();
+        sim.concat(real).forEach(([x, y]) => {
+          ctx.beginPath(); ctx.arc(p.X(x), p.Y(y), 3.2, 0, TAU); ctx.fillStyle = c.soft; ctx.fill();
+        });
+        ctx.strokeStyle = c.line; ctx.setLineDash([3, 3]); ctx.lineWidth = 1.1;
+        ctx.beginPath(); ctx.moveTo(p.X(st.aw), p.pt); ctx.lineTo(p.X(st.aw), p.pb); ctx.stroke(); ctx.setLineDash([]);
+        const vs = st.aw >= 0.05 && st.aw <= 0.5 ? interp(sim, st.aw) : null;
+        const vr = st.aw >= 0.05 && st.aw <= 0.5 ? interp(real, st.aw) : null;
+        const head = 'αω = ' + st.aw.toFixed(2) + '　仿真 ' + (vs == null ? '失败' : vs.toFixed(2) + ' m') + '　真机 ' + (vr == null ? '失败' : vr.toFixed(2) + ' m');
+        put(ctx, head, p.pl, H - 26, c.ink, '12.5px "JetBrains Mono", monospace');
+        put(ctx, st.aw >= 1.0 || st.aw <= 0 ? '这个取值训练失败，表格里没有数据。' : '按仿真调参，会把真机推到一个更差的点（0.25 对 0.1）。',
+          p.pl, H - 8, st.aw >= 1.0 || st.aw <= 0 ? c.bad : c.soft, '12px "Noto Sans SC", sans-serif');
+      });
+    const s = K.slider(api.ctl, { id: 'p3-al', label: 'α<sub>ω</sub>（角速度权重）', min: 0, max: 1.05, step: 0.01, value: 0.1, fmt: v => v.toFixed(2) });
+    s.el.querySelector('input').addEventListener('input', () => { st.aw = s.v; api.redraw(); });
+    return api;
+  };
+
+  /* 4. randomization width */
+  K.paperLabRand = function (host) {
+    const st = { i: 2 };
+    const rows = ['0 %', '±10 %', '±20 %', '±30 %', '全随机'];
+    const cf = [0.19, 0.30, 0.20, 0.23, 0.25];
+    const sm = [0.21, 0.22, 0.21, 0.24, 0.24];
+    const me = [0.47, 0.47, 0.33, 0.33, 0.35];
+    const api = lab(host, '随机化幅度：不是越大越鲁棒',
+      '拖动幅度档位：三架飞机在八字轨迹上的误差。±20% 把 Medium 从 0.47 拉到 0.33，而“全随机”三架都平庸。', 300,
+      (ctx, W, H, self, c) => {
+        const p = K.plot(ctx, 0, 0, W, H - 46, {
+          x: [-0.35, 4.35], y: [0, 0.5], title: '八字轨迹平均位置误差 e_t', unit: 'm',
+          series: [
+            { pts: me.map((v, i) => [i, v]), color: c.b, label: 'Medium 124 g', w: 2.2 },
+            { pts: sm.map((v, i) => [i, v]), color: c.warn, label: 'Small 73 g', w: 2.2 },
+            { pts: cf.map((v, i) => [i, v]), color: c.acc, label: 'Crazyflie 33 g', w: 2.6 },
+          ], xfmt: () => '', hl: []
+        });
+        rows.forEach((r, i) => put(ctx, r, p.X(i), p.pb + 16, i === st.i ? c.ink : c.soft, (i === st.i ? '600 ' : '') + '12px "Noto Sans SC", sans-serif', 'center'));
+        [[0, cf], [1, sm], [2, me]].forEach(([k, arr]) => {
+          arr.forEach((v, i) => {
+            ctx.beginPath(); ctx.arc(p.X(i), p.Y(v), i === st.i ? 5 : 3.2, 0, TAU);
+            ctx.fillStyle = i === st.i ? c.ink : c.soft; ctx.fill();
+          });
+        });
+        ctx.strokeStyle = c.line; ctx.lineWidth = 1; ctx.setLineDash([3, 3]);
+        ctx.beginPath(); ctx.moveTo(p.X(st.i), p.pt); ctx.lineTo(p.X(st.i), p.pb); ctx.stroke(); ctx.setLineDash([]);
+        put(ctx, rows[st.i] + '：CF ' + cf[st.i].toFixed(2) + ' · Small ' + sm[st.i].toFixed(2) + ' · Medium ' + me[st.i].toFixed(2),
+          p.pl, H - 8, c.ink, '12.5px "JetBrains Mono", monospace');
+      });
+    const s = K.slider(api.ctl, { id: 'p3-rand', label: '随机化幅度', min: 0, max: 4, step: 1, value: 2, fmt: v => rows[Math.round(v)] });
+    s.el.querySelector('input').addEventListener('input', () => { st.i = Math.round(s.v); api.redraw(); });
+    return api;
+  };
+})();
+
 /* Shared presentation for the paper catalogue and detail pages. */
 (() => {
   if (!document.getElementById('paper-page-styles')) {
@@ -2633,14 +3104,47 @@ svg.scope .pn-area { fill: var(--panel) }
       .paper-table { border-collapse: collapse; min-width: 760px; width: 100%; background: var(--panel); font-size: 13.5px; }
       .paper-table th, .paper-table td { border: 1px solid var(--line); padding: 8px 10px; text-align: center; font-variant-numeric: tabular-nums; }
       .paper-table th { background: var(--grid); font-weight: 600; }
+      .paper-table.compact th, .paper-table.compact td { padding: 6px 7px; font-size: 12.5px }
       .paper-table tr.ours { background: var(--tint); }
       .paper-table td:first-child, .paper-table th:first-child { text-align: left; }
+      .paper-toc { border: 1px solid var(--line); background: var(--panel); border-radius: 12px; padding: 14px 18px 12px; max-width: 78ch; }
+      .paper-toc > b { font: 600 12px var(--f-mono); letter-spacing: .06em; color: var(--warn); text-transform: uppercase }
+      .paper-toc ol { margin: 8px 0 0; padding: 0; list-style: none; columns: 2; column-gap: 30px; font-size: 13.5px; line-height: 1.85 }
+      .paper-toc li { break-inside: avoid; margin: 0 }
+      .paper-toc a { color: var(--soft); text-decoration: none }
+      .paper-toc a:hover { color: var(--accent) }
+      .paper-part { display: flex; align-items: center; gap: 10px; margin: 30px 0 0; color: var(--soft); font: 600 12px var(--f-mono); letter-spacing: .08em; text-transform: uppercase }
+      .paper-part span { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--line); color: var(--accent); font-size: 11px; letter-spacing: 0 }
+      .paper-part::after { content: ""; flex: 1; height: 1px; background: var(--line) }
+      .paper-body .formula { max-width: 78ch }
+      .paper-body .formula .katex-display { margin: 0 }
+      .paper-body .formula .katex { font-size: 1.04em }
+      @media (max-width: 620px) { .paper-toc ol { columns: 1 } }
       @media (max-width: 700px) { .paper-gallery { grid-template-columns: 1fr; } .paper-gallery .paper-figure figcaption { min-height: 0; } }
       @media (max-width: 560px) { .paper-diagram { grid-template-columns: 1fr; } .paper-diagram .arr { transform: rotate(90deg); text-align: center; } .paper-equation { font-size: 15px; padding: 12px; } }
     `;
     document.head.appendChild(style);
   }
 })();
+
+/* Per-page contents for the paper pages: number the sections, give them ids, list them after the header strip. */
+K.paperToc = function (host) {
+  if (!host) return;
+  const hs = [...host.querySelectorAll('.paper-section h2')];
+  if (!hs.length) return;
+  const items = hs.map((h, i) => {
+    const id = 'sec-' + (i + 1);
+    h.id = id;
+    return { id, text: h.textContent.trim() };
+  });
+  const nav = document.createElement('div');
+  nav.className = 'paper-toc';
+  nav.setAttribute('role', 'navigation');
+  nav.setAttribute('aria-label', '本页目录');
+  nav.innerHTML = '<b>本页目录</b><ol>' + items.map(it => '<li><a href="#' + it.id + '">' + it.text + '</a></li>').join('') + '</ol>';
+  const slot = host.querySelector('#paper-toc');
+  if (slot) slot.replaceWith(nav); else host.prepend(nav);
+};
 
 'use strict';
 /* Learner-feedback components (loaded after kit.js / ui.js, before the chapters). API doc: UI_GUIDE.md § "Predict, quiz, tiles".
@@ -15244,6 +15748,7 @@ K.add({ id: 'papers', num: '文', title: '论文精选', render(el) {
             ${fig(10, 'PID 的滚转双脉冲响应', '上升时间与超调总体接近 INDI；论文并未声称 INDI 在普通跟踪上天然快很多。')}
             ${fig(11, '取消滤波延迟补偿后的 INDI', '明显持续振荡，直接验证“同步”不是理论装饰，而是能否飞稳的实现条件。')}
           </div>
+          <div class="paper-caveat"><b></b>Fig. 8–10 的结论不是“INDI 比 PID 快”，而是“在模型正确且无强扰动时两者可相近；INDI 的优势在抗扰、参数变化和可解释的闭环结构”。</div>
         </section>
 
         <section class="paper-section paper-wide">
@@ -15490,6 +15995,683 @@ K.add({ id: 'papers', num: '文', title: '论文精选', render(el) {
       hint: '先选“CTBR”，再选“直接给电机”：观察角速度环和电机分配何时也交给外部控制器。灰色块表示由你负责，蓝绿色块表示仍由 PX4 计算。点按钮或图中的方块即可切换。'
     });
   } });
+})();
+
+/* Paper detail (#paper2): Hwangbo, Sa, Siegwart, Hutter (2017),
+   Control of a Quadrotor with Reinforcement Learning, IEEE RA-L 2(4):2096-2103.
+   Page grammar follows src/papers/learning-to-fly.js: numbered paper-body sections, original figures with reading
+   notes, redrawn SVG charts from reported numbers, paper tables, and the shared PX4 control-level explorer. */
+(() => {
+  K.addPaper({ id: 'paper3', num: '论文解读',
+    description: '18 维状态直接映射到 4 个推力：确定性策略梯度、自然梯度与信任域把端到端强化学习飞四旋翼做成可重复的结果；倒置 5 m/s 抛掷能翻正，单步前向 7 μs。',
+    title: 'Control of a Quadrotor with Reinforcement Learning',
+    sub: '18 维状态 → 4 个推力：端到端强化学习飞四旋翼',
+    render(el) {
+      el.classList.add('paper-body');
+      el.innerHTML = `
+      <p class="paper-kicker">论文精读 · 强化学习 / 端到端控制 / 低层控制</p>
+      <p class="lede">2017 年的这篇 RA-L 让一个 5,636 个参数的小网络直接看 <b>18 个状态数</b>，输出 <b>4 个桨的推力</b>：没有位置环、姿态环、角速度环，没有混控，也不做系统辨识。它最出圈的结果是把四旋翼<b>倒着以约 5 m/s 扔出去</b>，同一个策略把它翻正并稳住；最容易被误读的数字是 <b>7 μs</b>（单步前向）和 <b>4%</b>（特定初始分布下的 100 次仿真）。</p>
+      <div class="paper-callout"><b>一句话抓住全文：</b>它把“看见什么 → 四个桨出多大力”压成一个映射，并用<b>确定性策略 + 优势函数 + 自然梯度 + 信任域</b>让训练“保守但不发散”。论文证明的是<b>低层端到端可行、推理极便宜</b>，不是“比经典控制器更准”。</div>
+      <div class="paper-flow method">
+        <div><b>7 μs</b><span>单核 Xeon 上策略前向一步；线性 MPC 一步约 1,000 μs。</span></div>
+        <div><b>4% / 71%</b><span>100 次随机初始状态的失败率：本文策略 / 线性 MPC。</span></div>
+        <div><b>≈5 m/s</b><span>手动抛掷的初速度；电机在离手之后才开。</span></div>
+        <div><b>25 min</b><span>一块 Titan X 训练到收敛；10 分钟后目视已可用。</span></div>
+      </div>
+      <div id="paper-toc"></div>
+
+      <div class="paper-part"><span>一</span>问题与设定</div>
+      <section class="paper-section">
+        <h2>1. 它在控制链的哪一层</h2>
+        <p>常见飞控把问题拆成一条竖链：位置环给出姿态与推力目标，姿态环给出角速度目标，角速度环算力矩，混控器再把推力和力矩分到四个电机。每一层都能单独设计和调参，代价是换一架飞机、挂一个负载，往往要重新辨识参数、重新调增益。</p>
+        <p>这篇论文问的是：<b>能不能不要这条链，让网络从“看到什么”直接学到“四个电机出多大力”？</b>策略输入是状态，输出就是四个桨的推力；最终策略没有预设的级联结构，也没有外层 PID。</p>
+        <div id="paper3-control-levels"></div>
+        <div class="paper-callout"><b>它在控制链的哪一层：</b>它绕过了位置、姿态、角速度环，也自己完成了混控；但输出是<b>四个推力（N）</b>，不是 PX4 <code>ActuatorMotors</code> 的归一化电机指令。推力到转速、电调和电机响应仍由真实硬件完成，而论文的仿真没有建模这一段（见第 12 节）。层级相近不等于接口相同。</div>
+        <p><a href="#c6">回到第 6 章，查看 PX4 指令层级 →</a> · <a href="#c3">第 3 章 · 推力、力矩与混控 →</a></p>
+        <p class="paper-note">另一条完全不同的路线是用模型而不是学习：本站另有一篇 <a href="#paper2">Adaptive INDI</a> 的逐图解读，正好可以对照“传感器测得的多还是模型算得多”。</p>
+      </section>
+
+      <section class="paper-section">
+        <h2>2. 18 维状态、4 个推力：网络长什么样</h2>
+        <p><b>状态（18 维）：</b>姿态用 3×3 旋转矩阵的 9 个元素，加上位置、线速度、角速度各 3 个。<b>动作（4 维）：</b>四个桨的推力。网络只学这一个映射，其余什么都不学。</p>
+        <p>姿态为什么用旋转矩阵，而不是更常见的四元数？单位四元数 q 和 −q 表示同一个旋转（双重覆盖）。要么把两种符号的数据都喂进去（等于双倍数据），要么把定义域限制在 S³ 的一个半球、在边界上得到一个不连续的函数。旋转矩阵有 9 个数、只有 3 个自由度，非常冗余，但对同一个旋转只有一种写法，网络面对的函数是连续的。论文原话是“高度冗余，但简单、没有这个坑”。</p>
+        <div class="paper-diagram" aria-label="18 维状态经策略网络得到四个推力">
+          <div class="node"><b>18 维状态</b>R（9）+ p、v、ω（各 3）</div><span class="arr">→</span>
+          <div class="node"><b>策略网络 π</b>2 × 64 tanh，5,636 参数</div><span class="arr">→</span>
+          <div class="node"><b>4 个推力</b>T₁ … T₄（N），无外层控制器</div>
+        </div>
+        <div class="paper-flow method">
+          <div><b>旋转矩阵</b><span>9 个数表示姿态；避开四元数的双重覆盖，输入连续。</span></div>
+          <div><b>位置 / 速度</b><span>各 3 个数；都做缩放，让输入近似零均值、单位方差。</span></div>
+          <div><b>角速度</b><span>机体系 3 个数；倒置恢复很依赖它。</span></div>
+          <div><b>四个推力</b><span>输出层线性；每个桨只能正推，负值在仿真里截到 0。</span></div>
+        </div>
+        <figure class="paper-figure">
+          <img src="assets/img/papers/paper3-hwangbo/fig2.png" alt="策略网络与价值网络结构" loading="lazy">
+          <figcaption><b>原文 Fig. 2</b> · 本文使用的两个神经网络：(a) 策略网络 18→64→64→4；(b) 价值网络 18→64→64→1。两个网络结构相同，只是输出维度不同。</figcaption>
+        </figure>
+        <p><b>5,636 是怎么来的：</b>18×64 + 64 = 1,216；64×64 + 64 = 4,160；64×4 + 4 = 260；合计 5,636。后面讲自然梯度时会看到雅可比矩阵是 <b>4×5636</b>——就是这个数。作者明确说结构<b>没有优化过</b>，也没有试不同的层数和节点数：小网络在他们经验里足够通用。</p>
+        <div id="p2-lab-att"></div>
+      </section>
+
+      <section class="paper-section">
+        <h2>3. 仿真里的世界：一个会截断负推力的浮动刚体</h2>
+        <p>这里要先分清一件容易混的事：<b>训练是 model-free 的</b>（更新策略时不用动力学模型求梯度），<b>但仿真器本身是一个模型</b>。这篇论文的模型非常薄——一个浮动刚体加四个推力，<b>忽略所有气动阻力</b>：</p>
+        <div class="formula">$$J^{\\mathsf{T}}\\,\\mathbf{T} = M\\,\\mathbf{a} + \\mathbf{h} \\tag{7}$$</div>
+        <p>J 是四个旋翼中心堆叠的雅可比矩阵，T 是四个推力，M 是惯量矩阵，a 是广义加速度，h 是科氏力与重力项。只有一个浮动刚体时，它退化成牛顿–欧拉方程。因为没测惯量，作者干脆把惯量矩阵简化成对角阵。</p>
+        <p>螺旋桨只能产生正推力，所以仿真里一旦算出负值就截到 0。积分步长 <b>0.01 s</b>，用 boxplus 算子处理姿态，避免大机动时积分失真。作者特意强调：这个模型“不打算建模四旋翼的每个细节”，而结果说明<b>不做精细建模也可能有好性能</b>。</p>
+        <div class="paper-caveat"><b>这段是理解全文的关键：</b>后面出现的“没有系统辨识”“model-free”，指的是<b>训练算法不依赖模型</b>，不是说仿真里没有模型。真机上那四个没建模的差异（电机调速、近地面气动、电池与重心、通信延迟），正是这篇论文与 Molchanov 2019 的分界线。</div>
+      </section>
+
+      <section class="paper-section">
+        <h2>4. 训练问题与那个“脚手架”PD</h2>
+        <p>任务是<b>回到惯性系原点</b>，而不是跟踪一条轨迹。执行时把输入状态减去航点位置，同一个策略就变成航点跟踪——这样不必专门为航点训练。初始状态全随机：位置、姿态、线速度、角速度都在一个“合理范围”里采样，保证能探索到可行状态空间。</p>
+        <p>训练时另加一个低增益的姿态 PD，它的输出与策略输出<b>相加</b>后作为总指令：</p>
+        <div class="formula">$$\\boldsymbol{\\tau}_b = k_p\\,\\mathbf{R}^{\\mathsf{T}}\\mathbf{q} + k_d\\,\\mathbf{R}^{\\mathsf{T}}\\boldsymbol{\\omega} \\tag{8}$$</div>
+        <p>k<sub>p</sub> 与 k<sub>d</sub> 的所有元素设成 <b>−0.2</b> 和 <b>−0.06</b>，z 轴增益取其它轴的六分之一。用 R<sup>T</sup>q（旋转矩阵与欧拉向量）而不是直接对欧拉角做 PD，是为了在全姿态范围内（包括奇异点附近）都给出“沿最短路径”的力矩。</p>
+        <div id="p2-lab-pd"></div>
+        <p>为什么需要它？作者观察到两件事：早期探索会飞到角速度极大的区域，仿真出现 NaN；四旋翼倒置时梯度又小又不连续，基于梯度的算法要学很久。PD 让训练能起步，也在高角速度时兜底。另外还有一个“刚好抵消重力”的推力偏置。</p>
+        <div class="paper-callout"><b>PD 只是训练脚手架，不是最终控制器的一部分：</b>作者明确说，这个 PD 单独跑会产生非常高的代价（初始化速度大，飞机直接飞走），最终策略表现出的行为比 PD 复杂得多。<b>但论文没有做“去掉 PD 重训”的消融</b>——这一点要等到 Molchanov 2019 才被系统地做掉。</div>
+      </section>
+
+      <section class="paper-section">
+        <h2>5. 代价函数：为什么位置权重是 20 倍</h2>
+        <div class="formula">$$r_t = 4{\\times}10^{-3}\\lVert\\mathbf{p}_t\\rVert + 2{\\times}10^{-4}\\lVert\\mathbf{a}_t\\rVert + 3{\\times}10^{-4}\\lVert\\boldsymbol{\\omega}_t\\rVert + 5{\\times}10^{-4}\\lVert\\mathbf{v}_t\\rVert,\\qquad \\gamma = 0.99 \\tag{9}$$</div>
+        <p>位置项是动作项的 20 倍、角速度项的约 13 倍、线速度项的 8 倍。作者的说法很直白：<b>只关心“飞到没飞到”</b>，其余系数是凑出来的，让每一项大约只有位置项的十分之一量级。</p>
+        <p>代价里没有姿态项、没有平滑项。这带来一个副作用：<b>偏航角不受约束</b>。本文对此不作处理；Molchanov 2019 发现训练出的策略会自己收敛到一个“home”偏航角，并把它当成一个有趣的现象写进了论文。</p>
+        <div id="p2-lab-cost"></div>
+      </section>
+
+      <div class="paper-part"><span>二</span>方法：怎么训</div>
+      <section class="paper-section">
+        <h2>6. 为什么用确定性策略</h2>
+        <p>论文给了三个理由：<b>①</b> 在确定性系统里，on-policy 样本的价值/优势估计方差为零，学习过程更稳；<b>②</b> 策略梯度可以写成更简单的形式，计算更省；<b>③</b> 我们不希望一架四旋翼被随机策略控制——那会带来不可预测的表现。</p>
+        <div class="formula">$$\\nabla_{\\theta}L(\\pi_{\\theta}) = \\mathbb{E}_{\\,s\\sim d^{\\pi}}\\!\\left[\\nabla_{\\theta}\\pi_{\\theta}(s)\\;\\nabla_{a}A^{\\pi}(s,a)\\big|_{a=\\pi_{\\theta}(s)}\\right] \\tag{3}$$</div>
+        <p>用 baseline 函数 V(s) 把动作价值 Q 换成优势 A = Q − V：A 回答的是“这个动作比当前策略的平均动作好多少”，方差更小。代价是<b>确定性策略没有探索规则</b>——它不会自己随机试错，探索必须另外设计（第 8 节）。作者也承认，随机策略梯度通常能解更广的问题，局部最优更少。</p>
+      </section>
+
+      <section class="paper-section">
+        <h2>7. 自然梯度、信任域与 SVD 伪逆</h2>
+        <p>普通梯度在<b>参数空间</b>量距离。自然梯度改在<b>动作分布</b>上量距离（Mahalanobis 度量），对应的 Hessian 记作 D<sub>θθ</sub>。每一步的目标是让总优势变大，同时限制<b>每个样本</b>的更新贡献：</p>
+        <div class="formula">$$\\bar{L}(\\theta)=\\sum_{k=0}^{K}A^{\\pi}\\!\\left(s_k,\\pi(s_k\\mid\\theta)\\right),\\qquad \\theta_{j+1}\\leftarrow\\theta_j-\\frac{\\alpha}{K}\\sum_{k=0}^{K}n_k,\\qquad \\text{s.t. }(\\alpha n_k)^{\\mathsf{T}}D_{\\theta\\theta}(\\alpha n_k)<\\delta\\;\\;\\forall k \\tag{5}$$</div>
+        <p>为什么要限制？因为梯度估计可能极大：噪声向量 (a<sup>f</sup> − a<sup>p</sup>) 很小时，优势除以它的范数会炸掉。信任域 δ 把这种样本的贡献压住。n<sub>k</sub> 是逐样本自然梯度，满足 D<sub>θθ</sub> n<sub>k</sub> = g<sub>k</sub>。</p>
+        <div id="p2-lab-trust"></div>
+        <p>问题在于 D<sub>θθ</sub> <b>不满秩</b>，不能直接求逆。TRPO 用共轭梯度近似；本文用 <b>SVD 求伪逆</b>，给出精确解：</p>
+        <div class="formula">$$H_{\\theta\\theta}^{+} = \\left(J^{\\mathsf{T}}D_{aa}J\\right)^{+} = V\\left(\\Sigma_v^{+}\\right)^{2}V^{\\mathsf{T}} \\tag{6}$$</div>
+        <p>其中 L<sub>aa</sub> 是 D<sub>aa</sub> 的 Cholesky 因子，对 L<sup>T</sup><sub>aa</sub>J 做 thin SVD 得到 V 和 Σ<sub>v</sub>。Σ<sup>+</sup><sub>v</sub> 只是逐元素取倒数，所以真正贵的是 SVD；它的复杂度 O(min(mn², m²n))，对动作维度是平方、对参数个数是线性。</p>
+        <div class="paper-flow method">
+          <div><b>0.35 ms</b><span>本文（SVD 伪逆）每个样本的求解时间。</span></div>
+          <div><b>1.1 ms</b><span>共轭梯度 10 次迭代，同一个 4×5636 雅可比。</span></div>
+          <div><b>20%</b><span>Cholesky + SVD 占整个策略优化的时间比例。</span></div>
+          <div><b>4×5636</b><span>策略雅可比的形状；这也是“小网络”带来的好处。</span></div>
+        </div>
+        <div class="paper-caveat"><b>别把“精确”读成“一定更好”：</b>作者自己说，共轭梯度在实践中也接近精确（误差不超过 10<sup>−10</sup>），差别要在协方差矩阵病态时才显著。这里的取舍是<b>实现简单 + 可预测</b>，不是精度上的碾压。</div>
+      </section>
+
+      <section class="paper-section">
+        <h2>8. 探索：initial / junction / branch</h2>
+        <p>轨迹被分成三类：<b>initial</b>（从初始分布出发，on-policy）、<b>junction</b>（在某个状态给动作加零均值高斯噪声，走几步，off-policy）、<b>branch</b>（从 junction 的某个状态出发，再按策略走，on-policy）。</p>
+        <div class="paper-diagram" aria-label="探索策略：初始轨迹、junction、分支">
+          <div class="node"><b>Initial</b>按当前策略走完整条</div><span class="arr">→</span>
+          <div class="node"><b>Junction</b>加高斯噪声，走几步</div><span class="arr">→</span>
+          <div class="node"><b>Branch</b>从岔路状态再按策略走</div>
+        </div>
+        <figure class="paper-figure">
+          <img src="assets/img/papers/paper3-hwangbo/fig3.png" alt="探索策略示意" loading="lazy">
+          <figcaption><b>原文 Fig. 3</b> · 探索策略。初始轨迹和分支轨迹是 on-policy，junction 轨迹是加噪的 off-policy；优势估计用“一次 junction 跳变 + 一条 branch 的回报”。</figcaption>
+        </figure>
+        <p>这套设计的好处是<b>无偏</b>：junction 只负责提供岔路状态，branch 负责提供“按策略继续走”的回报。噪声深度 2 是一个调参项；作者说在本问题里初始状态随机已经解决了状态探索，所以 1 步和 2 步的 junction 表现差不多，换到别的任务可能要更长。</p>
+        <p>规模：每次迭代 <b>512 条初始轨迹 + 1,024 条分支轨迹</b>，对应约 <b>100 万个时间步</b>。听起来很大，但因为多个仿真在 CPU 上并行、网络<b>批量前向</b>，一次迭代不到 <b>10 秒</b>（一块 Titan X）。</p>
+      </section>
+
+      <section class="paper-section">
+        <h2>9. 价值网络：用 Monte-Carlo 回报，不用 TD</h2>
+        <div class="formula">$$v_i = \\sum_{t=i}^{T-1}\\gamma^{\\,t-i}r_t + \\gamma^{\\,T-i}V(s_T\\mid\\eta) \\tag{4}$$</div>
+        <p>价值网络用 on-policy 轨迹的整条回报来训练，轨迹末尾用当前价值网络估一个尾值。损失用 <b>Huber</b> 而不是平方误差；每个学习步跑 <b>200 次</b>优化迭代，损失低于 <b>0.0001</b> 就提前停。</p>
+        <p>为什么不用 TD(λ)？在不含噪声的系统里、只在回合结束时更新，Monte-Carlo 估计<b>总是更准</b>（无偏、零方差来源）。TD(λ) 的优势在噪声系统里、λ 调得好时才出现。这句话是全文方法论的缩影：<b>作者在利用“仿真确定且无噪声”这个前提</b>，而不是在追求通用性。</p>
+      </section>
+
+      <div class="paper-part"><span>三</span>结果：飞得怎么样</div>
+      <section class="paper-section">
+        <h2>10. 学得多快：50 分钟曲线与算力去向</h2>
+        <p>训练 10 分钟后策略目视已经可用，但平均代价在 25 分钟内还在缓慢下降。作者同时跑了 TRPO 和 DDPG 做对照：<b>DDPG 在合理时间内不收敛</b>；<b>TRPO 能达到同样的代价（0.2∼0.25）</b>，但花的时间长得多——按“每次仿真的墙钟时间”比两者接近，按“实际训练时间”比本文快得多。</p>
+        <figure class="paper-figure">
+          <img src="assets/img/papers/paper3-hwangbo/fig4.png" alt="三种算法的训练曲线" loading="lazy">
+          <figcaption><b>原文 Fig. 4</b> · 三种算法、每种 5 次运行的训练曲线；纵轴是平均总代价（越低越好），横轴是分钟。本文约 10 分钟降到 0.25 附近，TRPO 更慢，DDPG 不收敛。</figcaption>
+        </figure>
+        <figure class="paper-figure">
+          <img src="assets/img/papers/paper3-hwangbo/fig5.png" alt="计算资源消耗占比" loading="lazy">
+          <figcaption><b>原文 Fig. 5</b> · 计算资源消耗。外环是三大类占比，内环是子类占比。</figcaption>
+        </figure>
+        <figure class="paper-figure">
+          <svg viewBox="0 0 680 150" role="img" aria-labelledby="p2-cpu-title p2-cpu-desc">
+            <title id="p2-cpu-title">训练算力的三大类占比</title><desc id="p2-cpu-desc">策略训练占 62.5%，仿真占 33.7%，价值网络训练占 3.7%。</desc>
+            <g font-size="13" fill="var(--ink)">
+              <text x="150" y="47" text-anchor="end">策略训练</text>
+              <text x="150" y="87" text-anchor="end">仿真</text>
+              <text x="150" y="127" text-anchor="end">价值训练</text>
+            </g>
+            <rect x="165" y="28" width="450" height="24" rx="6" fill="none" stroke="var(--line)"/>
+            <rect x="165" y="28" width="281" height="24" rx="6" fill="var(--accent)"/>
+            <text x="456" y="46" font-size="14" fill="var(--ink)">62.5%</text>
+            <rect x="165" y="68" width="450" height="24" rx="6" fill="none" stroke="var(--line)"/>
+            <rect x="165" y="68" width="152" height="24" rx="6" fill="var(--warn)"/>
+            <text x="327" y="86" font-size="14" fill="var(--ink)">33.7%</text>
+            <rect x="165" y="108" width="450" height="24" rx="6" fill="none" stroke="var(--line)"/>
+            <rect x="165" y="108" width="17" height="24" rx="6" fill="var(--soft)"/>
+            <text x="192" y="126" font-size="14" fill="var(--ink)">3.7%</text>
+          </svg>
+          <figcaption>按原文 Fig. 5 报告的占比重绘：策略训练 62.5%、仿真 33.7%、价值训练 3.7%。策略训练内部以雅可比计算（63.9% 中的大部分）和 Cholesky/SVD（32.9%）为主。</figcaption>
+        </figure>
+        <p>这张图解释了一个反直觉的设计：<b>样本多不等于贵</b>。每次迭代采 100 万个时间步，但策略网络只更新一次，省掉了大量反向传播；贵的部分反而是策略更新里的雅可比与 SVD。这也是作者说“计算时间只有 7 μs、而且训练总时间不长”的底气。</p>
+      </section>
+
+      <section class="paper-section">
+        <h2>11. 4% 对 71%：这个数字能说明什么</h2>
+        <p>把四旋翼随机放到 100 个初始状态：<b>姿态在 SO(3) 上均匀采样</b>，位置、线速度、角速度在 <b>[−1, 1]</b> 内均匀采样。“失败”的定义是<b>碰到地面</b>。学到的策略失败 <b>4 次</b>，线性 MPC 基线失败 <b>71 次</b>。</p>
+        <figure class="paper-figure">
+          <svg viewBox="0 0 680 190" role="img" aria-labelledby="p2-fail-title p2-fail-desc">
+            <title id="p2-fail-title">失败率对比</title><desc id="p2-fail-desc">100 次随机初始状态下，学到的策略失败 4 次，线性 MPC 失败 71 次。</desc>
+            <g font-size="13" fill="var(--ink)">
+              <text x="150" y="52" text-anchor="end">学到的策略</text>
+              <text x="150" y="106" text-anchor="end">线性 MPC</text>
+            </g>
+            <rect x="165" y="33" width="450" height="26" rx="6" fill="none" stroke="var(--line)"/>
+            <rect x="165" y="33" width="18" height="26" rx="6" fill="var(--accent)"/>
+            <text x="193" y="52" font-size="15" fill="var(--ink)">4 %</text>
+            <rect x="165" y="87" width="450" height="26" rx="6" fill="none" stroke="var(--line)"/>
+            <rect x="165" y="87" width="319" height="26" rx="6" fill="var(--bad)"/>
+            <text x="492" y="106" font-size="15" fill="var(--ink)">71 %</text>
+            <text x="165" y="146" font-size="12" fill="var(--soft)">100 次随机初始状态：姿态均匀在 SO(3) 上，其余在 [−1, 1] 均匀；“失败”= 碰到地面。</text>
+            <text x="165" y="166" font-size="12" fill="var(--soft)">倒置且全速向下这类初始条件，物理上救不回来。</text>
+          </svg>
+          <figcaption>按原文正文数字重绘：同一组 100 次随机初始状态，学到的策略失败 4 次，线性 MPC 失败 71 次。</figcaption>
+        </figure>
+        <div id="p2-lab-fail"></div>
+        <div class="paper-table-wrap"><table class="paper-table" style="min-width:620px">
+          <thead><tr><th>实验（平台 / 条件）</th><th>结果</th><th>读的时候要带上</th></tr></thead>
+          <tbody>
+            <tr><td>仿真恢复（随机初始状态 ×100）</td><td><b>4%</b> 失败</td><td>姿态均匀 SO(3)、其余 [−1, 1]；线性 MPC 71%</td></tr>
+            <tr><td>航点跟踪（1 m × 1 m，4 个航点）</td><td>稳态误差 <b>1.3 cm</b></td><td>这个数是<b>仿真</b>里的；真机只说“有一点误差，但不严重”</td></tr>
+            <tr><td>抛掷恢复（Hummingbird，倒置）</td><td>翻正并稳住</td><td>手动抛掷，约 5 m/s；电机在离手后才开</td></tr>
+            <tr class="ours"><td>策略前向（单核 Xeon E5-1620）</td><td><b>7 μs</b></td><td>单步推理；线性 MPC 一步约 1,000 μs</td></tr>
+          </tbody>
+        </table></div>
+        <div class="paper-caveat"><b>引用时请把条件一起带上：</b>4% 是<b>特定初始分布</b>上的 100 次测试，不是安全保证；1.3 cm 是仿真稳态误差，不是真机精度；7 μs 是推理，不是训练时间。论文自己也没有声称“比经典控制器更准”——它说的是“在随机初始状态上更可靠、且推理便宜”。</div>
+      </section>
+
+      <section class="paper-section">
+        <h2>12. 真机：Vicon、1.3 cm 与四个没建模的差异</h2>
+        <p>仿真训练好的策略<b>没有再优化</b>，直接上真机。平台是 Ascending Technologies 的 Hummingbird：<b>0.665 kg</b>，尺寸 0.44 × 0.44 × 0.12 m，惯量 0.007 / 0.007 / 0.012 kg·m²；机载一棵 Intel Computer Stick（0.059 kg，1.44 GHz 四核 Atom）。仿真用的就是这组参数。</p>
+        <p>状态由 Vicon 动捕提供，再用一个多传感器融合框架把机载 IMU 的测量融进去，补偿 Vicon 的延迟和更新率。实验框架用 Ascend Tech 的 mav framework。</p>
+        <figure class="paper-figure">
+          <img src="assets/img/papers/paper3-hwangbo/fig6.png" alt="真机实验系统图" loading="lazy">
+          <figcaption><b>原文 Fig. 6</b> · 实验系统图，不同颜色对应不同频率。p、q 是位置与姿态，p*、p̂ 是目标与估计位置，T 与 ω 是推力（N）与转速（rad/s），Φ、Φ̇、<sup>B</sup>a 是机体系下的 IMU 测量。</figcaption>
+        </figure>
+        <p>航点跟踪走一个 1 m × 1 m 的正方形四个顶点，轨迹见 Fig. 7。作者的原话是“有一点跟踪误差，但不显著”；因为策略<b>没有见过任何外部扰动</b>，跟踪误差高于高增益的经典控制器是预期之中的。</p>
+        <figure class="paper-figure">
+          <img src="assets/img/papers/paper3-hwangbo/fig7.png" alt="航点跟踪轨迹" loading="lazy">
+          <figcaption><b>原文 Fig. 7</b> · 1 m × 1 m 正方形四个航点上的跟踪轨迹（Odom 为估计轨迹，Ref 为参考）。</figcaption>
+        </figure>
+        <p>论文列了四个仿真里没有、真机上真实存在的差异，后来的 sim-to-real 论文几乎都在补这几条：</p>
+        <div class="paper-flow method">
+          <div><b>电机调速</b><span>加速快、减速慢，且没有转速反馈、没做辨识。</span></div>
+          <div><b>近地面气动</b><span>离地很近时气动明显变化，仿真为简化未建模。</span></div>
+          <div><b>电池与重心</b><span>换电池会改变重量分布，悬停转速一直在变。</span></div>
+          <div><b>通信与估计</b><span>无线延迟、状态估计误差直接影响闭环表现。</span></div>
+        </div>
+      </section>
+
+      <section class="paper-section">
+        <h2>13. 手抛 5 m/s：论文最出圈的几秒</h2>
+        <p>作者手动把飞机以很苛刻的姿态抛出（倒置、大线速度、大角速度），<b>离手之后才开启电机</b>。抛出瞬间记录初始状态，再把同样的状态放进仿真里复现同一次抛掷，看两边差多少。</p>
+        <figure class="paper-figure">
+          <img src="assets/img/papers/paper3-hwangbo/fig1.png" alt="手抛后稳定" loading="lazy">
+          <figcaption><b>原文 Fig. 1</b> · 四旋翼从手抛中稳定下来；电机在离开手之后才开启。</figcaption>
+        </figure>
+        <figure class="paper-figure">
+          <img src="assets/img/papers/paper3-hwangbo/fig8.png" alt="抛掷实验与仿真对比" loading="lazy">
+          <figcaption><b>原文 Fig. 8</b> · 三次抛掷的实验/仿真对比。三条轨迹都从接近倒置的姿态开始，四旋翼在半空中翻转；初速度约 5 m/s，频闪图间隔 0.1 s。</figcaption>
+        </figure>
+        <p>结果有点反直觉：<b>真机比仿真更稳</b>。作者把原因归到两件仿真里没有的东西——<b>气动阻力</b>和<b>陀螺效应</b>，它们在大角速度下帮忙耗散能量。</p>
+        <div class="paper-callout"><b>这条观察值得记住：</b>sim-to-real gap 不总是“仿真太乐观”。这个例子里，仿真<b>低估</b>了真实世界的稳定性。所以“仿真里能飞”与“真机能飞”之间不存在单向的保证，只能靠实验对齐。</div>
+      </section>
+
+      <div class="paper-part"><span>四</span>评价与延伸</div>
+      <section class="paper-section">
+        <h2>14. 贡献、边界与复现顺序</h2>
+        <div class="paper-table-wrap"><table class="paper-table compact" style="min-width:650px">
+          <thead><tr><th>论文主张</th><th>方法依据</th><th>实验依据</th></tr></thead>
+          <tbody>
+            <tr><td>低层端到端策略可以不依赖预设级联结构</td><td>18 维状态 → 4 个推力，无位置/姿态/角速度环</td><td>仿真航点、真机航点、抛掷恢复</td></tr>
+            <tr><td>确定性策略 + 自然梯度 + 信任域“保守但稳”</td><td>Eq. (3)(5)(6)；SVD 伪逆代替共轭梯度</td><td>Fig. 4：训练过程无发散，25 分钟收敛</td></tr>
+            <tr><td>推理极便宜</td><td>5,636 参数的小网络，Eigen 矩阵运算实现</td><td>7 μs/步，线性 MPC 约 1,000 μs/步</td></tr>
+            <tr><td>对苛刻初始状态鲁棒</td><td>随机初始化 + 全姿态探索</td><td>100 次随机初态失败 4 次；约 5 m/s 抛掷翻正</td></tr>
+          </tbody>
+        </table></div>
+        <ul>
+          <li><b>贡献：</b>证明低层端到端策略可行，给出“无模型训练 + 薄仿真模型”的完整流程。</li>
+          <li><b>贡献：</b>提出一套可复现的、不追求快但追求不崩的训练算法，并给出了算力构成的实测。</li>
+          <li><b>边界：</b>训练时没有任何外部扰动（风、挂载、地面效应），跟踪精度不如经典控制器。</li>
+          <li><b>边界：</b>只在一架 Hummingbird 上验证；仿真参数就是这架飞机的，换机型要不要重训，本文没有回答。</li>
+          <li><b>边界：</b>训练用了辅助 PD，仿真也没有电机动态；“加速快、减速慢”这件事没建模。</li>
+          <li><b>边界：</b>4% 是特定初始分布上的 100 次测试，不是安全保证。</li>
+        </ul>
+        <p><b>如果要复现，建议的顺序：</b>① 先把仿真器与积分（0.01 s、boxplus）对齐；② 加随机初始化与 PD 脚手架，确认训练能起步；③ 用 Monte-Carlo 回报把价值网络训到稳定；④ 上自然梯度 + 信任域，先把 δ 设小、确认不发散；⑤ 在仿真里跑“100 次随机初态”的失败率，再上真机。</p>
+        <p>下一篇（<a href="#paper4">Molchanov 2019</a>）沿着这些缺口往前走：拿掉辅助 PD、换三架不同尺寸的飞机、把“哪些仿真因素影响迁移”逐项做消融。</p>
+      </section>
+
+
+      <section class="paper-section">
+        <h2>15. 这条线后来怎么走</h2>
+        <p>把这篇放回时间线：2017 年它证明“低层端到端能飞”，之后的论文基本沿着三个问题往前走——<b>训练还要不要辅助控制器</b>、<b>仿真要建模到什么程度</b>、<b>遇到没见过的扰动怎么办</b>。下面五篇是这条线上最值得接着读的。</p>
+        <div class="paper-table-wrap"><table class="paper-table compact" style="min-width:640px">
+          <thead><tr><th>论文</th><th>它接着回答的问题</th><th>相对本文改了什么</th></tr></thead>
+          <tbody>
+            <tr><td><a href="#paper4">Sim-to-(Multi)-Real</a><br><span class="paper-note">Molchanov 2019 · IROS</span></td><td>辅助 PD 是必需的吗？仿真里该建模什么？</td><td>拿掉 PD、换三架不同尺寸的飞机，并把电机滞后、噪声、域随机化逐项消融。</td></tr>
+            <tr><td><a href="#paper1">Learning to Fly in Seconds</a><br><span class="paper-note">Eschmann 2024 · RA-L</span></td><td>训练能不能从 25 分钟压到几分钟？</td><td>TD3 + 不对称 Actor–Critic，直接输出电机 RPM，训练在分钟级完成。</td></tr>
+            <tr><td><a href="https://arxiv.org/abs/2205.06908" target="_blank" rel="noopener noreferrer">Neural-Fly ↗</a><br><span class="paper-note">O'Connell 2022 · Science Robotics</span></td><td>训练分布外的强风怎么办？</td><td>用少量真实飞行数据在线学一个低维适应项，让同一个策略在强风里保持跟踪。</td></tr>
+            <tr><td><a href="https://arxiv.org/abs/2310.09053" target="_blank" rel="noopener noreferrer">DATT ↗</a><br><span class="paper-note">2023 · CoRL</span></td><td>能不能既稳又跟得准？</td><td>把目标从“稳定”换成“精确跟踪”，用元学习适应未知负载与风。</td></tr>
+            <tr><td><a href="https://doi.org/10.1038/s41586-023-06419-4" target="_blank" rel="noopener noreferrer">Champion-level drone racing ↗</a><br><span class="paper-note">Kaufmann 2023 · Nature</span></td><td>端到端是唯一解吗？</td><td>把学习策略和基于模型的轨迹规划拼在一起，在真实赛道打败人类冠军。</td></tr>
+          </tbody>
+        </table></div>
+        <p>顺着读的顺序建议：先看 <a href="#paper4">Molchanov 2019</a>（最近的一步，回答“脚手架要不要”），再看 <a href="#paper1">Learning to Fly in Seconds</a>（回答“训练能多快”），最后才是 Neural-Fly 与 DATT——那时你已经能分清“策略本身”和“在线适应层”各自在做什么。</p>
+      </section>
+      <section class="paper-section">
+        <h2>16. 和课程内容怎么连起来</h2>
+        <div class="paper-links">
+          <a href="#c2">第 2 章 · 坐标系与姿态表示</a>
+          <a href="#c6">第 6 章 · PX4 飞控软件</a>
+          <a href="#c7">第 7 章 · 反馈控制与 PID</a>
+          <a href="#c8">第 8 章 · 级联控制</a>
+          <a href="#c10">第 10 章 · 状态反馈与 LQR</a>
+          <a href="#c12">第 12 章 · 几何控制 SE(3)</a>
+          <a href="#c18">第 18 章 · 论文里的数学物理</a>
+        </div>
+        <p>读这篇时最值得对照的两件事：<b>①</b> 第 8 章的级联结构在这里被整个绕过了，但第 1 节那张层级图告诉我们“绕过”具体绕过了哪几层；<b>②</b> 第 12 章的几何控制在 SE(3) 上设计控制器，这篇论文用旋转矩阵做输入，动机（避免双重覆盖、保持连续）是相通的。</p>
+      </section>
+
+      <section class="paper-section">
+        <h2>17. 论文信息与资料</h2>
+        <p>Jemin Hwangbo, Inkyu Sa, Roland Siegwart, Marco Hutter，<i>Control of a Quadrotor with Reinforcement Learning</i>，<i>IEEE Robotics and Automation Letters</i> 2(4):2096–2103，2017。</p>
+        <div class="paper-links">
+          <a href="https://arxiv.org/abs/1707.05110" target="_blank" rel="noopener noreferrer">arXiv:1707.05110 ↗</a>
+          <a href="https://youtu.be/zIi4yHYJdJY" target="_blank" rel="noopener noreferrer">实验视频 ↗</a>
+        </div>
+        <p class="paper-note">本页论文插图来自 arXiv:1707.05110（原文 Fig. 1–8），版权归原作者与 IEEE，仅作带来源标注的教学引用；图注为本站翻译整理。条形图与占比图为按原文数字重绘。实验条件、数字与结论以原文为准。</p>
+        <p><a href="#papers">← 返回论文精选</a></p>
+      </section>`;
+      K.controlLevels(el.querySelector('#paper3-control-levels'), {
+        value: 'act',
+        hint: '先选“CTBR”，再选“直接给电机”：观察位置、姿态、角速度环和电机分配何时交给外部控制器。本文输出的是四个推力（N），比 PX4 的 ActuatorMotors 还高一层换算，但控制链上同样绕过了这些环。'
+      });
+      K.paperLabAttitude(el.querySelector('#p2-lab-att'));
+      K.paperLabPD(el.querySelector('#p2-lab-pd'));
+      K.paperLabCost(el.querySelector('#p2-lab-cost'));
+      K.paperLabTrust(el.querySelector('#p2-lab-trust'));
+      K.paperLabFail(el.querySelector('#p2-lab-fail'));
+      K.paperToc(el);
+      K.texAll(el);
+    } });
+})();
+
+/* Paper detail (#paper3): Molchanov, Chen, Hoenig, Preiss, Ayanian, Sukhatme (2019),
+   Sim-to-(Multi)-Real: Transfer of Low-Level Robust Control Policies to Multiple Quadrotors, IROS 2019.
+   Page grammar follows src/papers/learning-to-fly.js. All numbers are the paper's (Tables I-IV); figures are redrawn. */
+(() => {
+  K.addPaper({ id: 'paper4', num: '论文解读',
+    description: 'PPO 训练的低层策略，不用任何辅助 PD，直接输出归一化推力；同一个网络迁移到 33 / 73 / 124 g 三架四旋翼，并系统拆解哪些仿真因素真正影响迁移。',
+    title: 'Sim-to-(Multi)-Real: Transfer of Low-Level Robust Control Policies to Multiple Quadrotors',
+    sub: '一个策略，三架不同尺寸的四旋翼：从仿真到多台真机',
+    render(el) {
+      el.classList.add('paper-body');
+      el.innerHTML = `
+      <p class="paper-kicker">论文精读 · Sim-to-Real / 域随机化 / 低层控制</p>
+      <p class="lede">这篇 IROS 2019 用 PPO 在仿真里训练一个<b>低层策略</b>，<b>不用任何辅助 PD</b>，直接输出四个电机的归一化推力；然后把同一个网络拿到 <b>33 / 73 / 124 g</b> 三架真机上飞。它真正值钱的部分不是“能飞”，而是<b>逐项拆解</b>：电机滞后、传感器噪声、域随机化到底各自带来多少差别——结论有几条和直觉相反。</p>
+      <div class="paper-callout"><b>一句话抓住全文：</b>把“能不能迁移”拆成可测量的小问题：状态用误差、动作用归一化推力、训练时补上滞后与噪声、随机化别开太大。结果是——<b>不建模电机滞后也能飞</b>（0.19 m 对 0.21 m），<b>随机化 20% 比全随机更好</b>，而<b>抛掷恢复</b>才是这套策略最明显的强项。</div>
+      <div class="paper-flow method">
+        <div><b>3 架</b><span>33 / 73 / 124 g，同一块 Crazyflie 2.0 主板、同一个策略。</span></div>
+        <div><b>0.19 m</b><span>Crazyflie 八字轨迹平均误差；手调 Mellinger 0.11 m。</span></div>
+        <div><b>80%</b><span>Crazyflie 上抛掷恢复率；中度姿态变化（≤35°）接近 100%。</span></div>
+        <div><b>20%</b><span>围绕标称值的随机化幅度最优；全随机反而更差。</span></div>
+      </div>
+      <div id="paper-toc"></div>
+
+      <div class="paper-part"><span>一</span>问题与设定</div>
+      <section class="paper-section">
+        <h2>1. 它和 Hwangbo 2017 差在哪</h2>
+        <p>上一篇（<a href="#paper3">Hwangbo 2017</a>）已经证明“18 维状态 → 四个推力”能飞、能接抛掷。这篇论文接着回答三个更“工程”的问题：<b>①</b> 能不能<b>不要辅助 PD</b>，把稳定性和控制全部交给网络；<b>②</b> 同一个网络能不能跑<b>不同尺寸、不同推重比</b>的飞机；<b>③</b> 仿真里到底哪些因素决定了迁移成败。</p>
+        <div class="paper-flow method">
+          <div><b>无辅助 PD</b><span>网络直接输出归一化推力，没有外层稳定器兜底。</span></div>
+          <div><b>一个网络三架机</b><span>跨度 33→124 g、推重比 1.9→2.7。</span></div>
+          <div><b>逐项消融</b><span>代价项、电机滞后、噪声、随机化幅度，一样一样来。</span></div>
+          <div><b>sim-to-sim 先过一遍</b><span>上真机前，先在 Gazebo + RotorS 里验证。</span></div>
+        </div>
+        <p>作者也把自己的定位写得很清楚：不比 Hwangbo 更“端到端”，而是<b>更系统</b>——把“仿真里该不该建模某个因素”变成一个可以用表格回答的问题。</p>
+        <div id="paper4-control-levels"></div>
+        <div class="paper-callout"><b>它在控制链的哪一层：</b>策略直接给出每个电机的归一化推力，位置、姿态、角速度环和混控<b>全部由网络承担</b>；但它输出的是 [0,1] 的推力指令、跑在 Crazyflie 固件上，和 PX4 的 <code>ActuatorMotors</code> 消息不是同一个接口。层级相近，不等于接口相同。</div>
+        <p><a href="#c3">第 3 章 · 推力、力矩与混控 →</a> · <a href="#c6">第 6 章 · PX4 飞控软件 →</a></p>
+      </section>
+
+      <section class="paper-section">
+        <h2>2. 状态用误差，动作用归一化推力</h2>
+        <p><b>状态（18 维）：</b>位置误差 e<sub>p</sub>、世界系线速度误差 e<sub>v</sub>、机体系角速度误差 e<sub>ω</sub>，加上从机体到世界的旋转矩阵 R。注意它输入的是<b>误差</b>而不是绝对状态，所以执行时只要把坐标系平移一下，同一个策略就能当轨迹跟踪用——不需要为“跟踪”单独训练。</p>
+        <div class="paper-symbols">
+          <div><b>e<sub>p</sub></b> 位置误差，世界系，m</div>
+          <div><b>e<sub>v</sub></b> 线速度误差，世界系，m/s</div>
+          <div><b>e<sub>ω</sub></b> 角速度误差，机体系，rad/s</div>
+          <div><b>R</b> 机体 → 世界的旋转矩阵（9 个数）</div>
+          <div><b>a</b> 网络输出，4 维，近似零均值</div>
+          <div><b>f̂</b> 归一化推力 ½(a+1) ∈ [0,1]⁴</div>
+          <div><b>û</b> 归一化转速 √f̂</div>
+          <div><b>f<sub>max</sub></b> 单桨最大推力 0.25·g·m·r<sub>t2w</sub></div>
+        </div>
+        <p><b>动作：</b>网络输出 a ∈ ℝ⁴，先仿射到 [0, 1]，再开方变成归一化转速：</p>
+        <div class="formula">$$\\hat{f} = \\tfrac{1}{2}(a+1)\\in[0,1]^4,\\qquad \\hat{u}=\\sqrt{\\hat{f}} \\tag{6}$$</div>
+        <div class="formula">$$f = f_{\\max}\\left(\\hat{u}^{\\prime}+\\epsilon^{u}\\right)^{2},\\qquad f_{\\max}=0.25\\,g\\,m\\,r_{t2w} \\tag{10,11}$$</div>
+        <p>为什么用<b>归一化</b>推力，而不是直接输出牛顿？因为不同飞机的推重比不同：悬停时 f̂ = 1/r<sub>t2w</sub>，三架飞机分别是约 <b>0.53 / 0.50 / 0.37</b>。把输入尺度归一化之后，同一个网络的行为对不同推重比仍然“讲得通”，不需要任何系统辨识。这一步是“一个策略飞三架”的前提。</p>
+        <p>为什么是 ½(a+1) 而不是 sigmoid？为了让动作分布<b>近似零均值、单位方差</b>——这对 PPO 的随机策略很重要。开方则是因为推力正比于转速平方。</p>
+        <div id="p3-lab-thrust"></div>
+        <figure class="paper-figure">
+          <img src="assets/img/papers/paper4-molchanov/fig2.png" alt="广义四旋翼模型俯视图" loading="lazy">
+          <figcaption><b>原文 Fig. 2</b> · 广义四旋翼模型的俯视图。5 个部件（baselink、payload、4 条臂、4 个电机、4 个旋翼）；始终假设 × 构型，机头朝 +X、左侧朝 +Y；电机从右前开始顺时针编号，右前电机逆时针转、产生推力 f<sub>1</sub>。</figcaption>
+        </figure>
+        <p>为什么死守 × 构型？因为 + 与 × 的电机—轴对应关系不同。<b>如果不告诉策略当前是哪种构型，一个网络不可能同时控制两种</b>——作者把这个限制明确写进了假设。这也是“低层策略”的真实代价：它把结构写死进了输入输出。</p>
+        <div class="paper-table-wrap"><table class="paper-table" style="min-width:560px">
+          <thead><tr><th>机型</th><th>重量</th><th>机身宽</th><th>桨半径</th><th>推重比</th><th>八字轨迹 e<sub>t</sub></th></tr></thead>
+          <tbody>
+            <tr><td>Crazyflie 2.0</td><td>33 g</td><td>65 mm</td><td>22 mm</td><td>1.9</td><td><b>0.19 m</b></td></tr>
+            <tr><td>Small</td><td>73 g</td><td>85 mm</td><td>33 mm</td><td>2.0</td><td>0.21 m</td></tr>
+            <tr><td>Medium</td><td>124 g</td><td>90 mm</td><td>35 mm</td><td>2.7</td><td>0.47 m</td></tr>
+          </tbody>
+        </table></div>
+        <p>三架飞机用同一块 <b>STM32F405（168 MHz）</b>主板和同一套固件；论文给的 27 g 是原厂 Crazyflie 2.0 的重量，实验用的这架是 <b>33 g</b>。Medium 的输出转速被<b>人为限到 60%</b>，用来补偿它更高的推重比——这是人做的，不是策略学会的。</p>
+      </section>
+
+      <section class="paper-section">
+        <h2>3. 动力学：四个推力、一个反扭矩、一个 × 构型</h2>
+        <p>模型是标准的牛顿–欧拉方程，没有任何气动项：</p>
+        <div class="formula">$$m\\ddot{\\mathbf{x}} = m\\mathbf{g} + \\mathbf{R}\\mathbf{F},\\qquad \\dot{\\boldsymbol{\\omega}} = I^{-1}\\left(\\boldsymbol{\\tau} - \\boldsymbol{\\omega}\\times I\\boldsymbol{\\omega}\\right),\\qquad \\dot{\\mathbf{R}} = [\\boldsymbol{\\omega}]_{\\times}\\mathbf{R} \\tag{1,2,3}$$</div>
+        <p>总力矩分成两部分：推力产生的 τ<sub>th</sub>，以及四个桨正反转速度差产生的反扭矩 τ<sub>p</sub>：</p>
+        <div class="formula">$$\\boldsymbol{\\tau}_p = r_{t2t}\\,[+1,-1,+1,-1]^{\\mathsf{T}}\\odot\\mathbf{f} \\tag{5}$$</div>
+        <p>+1 表示逆时针、−1 表示顺时针。这一项是偏航动力学的来源，也是“四旋翼为什么能偏航”的答案——在第 3 章里讲过同一件事。</p>
+        <p>数值上有个小细节值得学：用一阶欧拉积分，R 会漂出 SO(3)，所以他们<b>每 0.5 s 或正交性误差超过 0.01 时</b>重新正交化。用的不是 Gram–Schmidt，而是 SVD：R<sub>⊥</sub> = UV<sup>T</sup>，它是“离 R 最近的旋转矩阵”的精确解（Frobenius 范数下）。</p>
+        <div class="paper-callout"><b>和课程对照：</b>这里的模型就是第 4 章的刚体动力学 + 第 3 章的混控矩阵，只是把混控“反向”写进了输入定义。<b>没有气动、没有电机动态的原始版本</b>，正是后面要补的两件事。</div>
+      </section>
+
+      <section class="paper-section">
+        <h2>4. 执行器不是理想的：滞后与噪声</h2>
+        <p>“电机转速瞬间跟随指令”这个假设，对人手动飞还行，对一个<b>没训练好的随机策略</b>就是灾难：网络会利用这个物理上不存在的性质，学出“指令一变推力就变”的坏习惯。所以他们加了两样东西。</p>
+        <p><b>① 一阶滞后</b>（T 是 2% 调节时间，标称 0.15 s，且 T ≥ 4dt）：</p>
+        <div class="formula">$$\\hat{u}'_t = \\frac{4\\,\\Delta t}{T}\\left(\\hat{u}_t - \\hat{u}'_{t-1}\\right) + \\hat{u}'_{t-1} \\tag{7}$$</div>
+        <p><b>② 电机噪声</b>用离散 Ornstein–Uhlenbeck 过程：</p>
+        <div class="formula">$$\\epsilon^{u}_t = \\epsilon^{u}_{t-1} + \\theta\\left(\\mu - \\epsilon^{u}_{t-1}\\right) + \\sigma\\,\\mathrm{N}(0,1) \\tag{9}$$</div>
+        <figure class="paper-figure">
+          <svg viewBox="0 0 680 220" role="img" aria-labelledby="p3-lag-title p3-lag-desc">
+            <title id="p3-lag-title">电机一阶滞后响应</title><desc id="p3-lag-desc">阶跃指令下，理想电机立即到 1，实际电机按一阶指数逐渐跟随。</desc>
+            <path d="M58 24V180H640" fill="none" stroke="var(--soft)" stroke-width="1.5"/>
+            <g fill="var(--soft)" font-size="12">
+              <text x="14" y="34">1</text><text x="14" y="174">0</text>
+              <text x="58" y="202">0.0 s</text><text x="190" y="202">0.1</text><text x="320" y="202">0.2</text><text x="450" y="202">0.3</text><text x="580" y="202">0.4</text>
+            </g>
+            <path d="M60 176H110V44H636" fill="none" stroke="var(--bad)" stroke-width="2" stroke-dasharray="6 5"/>
+            <path d="M60 176C88 176 98 150 120 116C150 70 185 48 240 44H636" fill="none" stroke="var(--accent)" stroke-width="3.5" stroke-linecap="round"/>
+            <text x="410" y="34" fill="var(--bad)" font-size="12">理想电机（瞬时）</text>
+            <text x="250" y="72" fill="var(--accent)" font-size="12">实际转速 û′，T = 0.15 s</text>
+            <text x="250" y="96" fill="var(--soft)" font-size="12">命令阶跃后，转速按一阶指数跟上</text>
+          </svg>
+          <figcaption>按原文式 (7) 重绘的一阶滞后示意（曲线形状为示意，不是实测数据）。T 定义为阶跃后误差收敛到 2% 以内的时间，标称 0.15 s。</figcaption>
+        </figure>
+        <div id="p3-lab-lag"></div>
+        <p>传感器噪声也一并建模：位置、姿态、线速度用零均值高斯，陀螺用 Furrer 等人的模型，参数是拿“飞机静止在地面上”时的数据估的。也就是说，<b>噪声不是拍脑袋给的，是从静止数据里量的</b>——这一点在复现时最容易被忽略。</p>
+        <div class="paper-caveat"><b>反直觉结论 #1：</b>不加电机滞后，策略照样能迁移。跟踪误差从 0.19 m 变成 <b>0.21 m</b>，只是更容易过冲。也就是说，“建模得更真”不是迁移成功的必要条件，但它让策略更温和、更可预测。仿真里加什么，不取决于“物理上有没有”，而取决于“不加的时候策略会不会学出坏习惯”。</div>
+      </section>
+
+      <section class="paper-section">
+        <h2>5. 域的边界：随机化怎么开</h2>
+        <p>训练时<b>每条轨迹</b>采样一组动力学参数。作者试了两种采样方式：<b>①</b> 围绕 Crazyflie 2.0 的标称值随机化（相信我们有大致正确的估计）；<b>②</b> 在给定上下限里采样（相信我们只知道边界）。第二种做法先采机身宽度 l<sub>body,w</sub>，其余几何参数按它推；质量由各部件密度算；惯量用平行轴定理。</p>
+        <div class="paper-table-wrap"><table class="paper-table" style="min-width:620px">
+          <thead><tr><th>变量</th><th>单位</th><th>标称值</th><th>全随机范围</th><th>它控制什么</th></tr></thead>
+          <tbody>
+            <tr><td>质量 m</td><td>kg</td><td>0.028</td><td>≤ 5</td><td>覆盖 33–124 g 的三架真机</td></tr>
+            <tr><td>机身宽 l<sub>body,w</sub></td><td>m</td><td>0.065</td><td>U(0.05, 0.2)</td><td>其余几何参数由它推</td></tr>
+            <tr><td>调节时间 T</td><td>s</td><td>0.15</td><td>U(0.1, 0.2)</td><td>电机滞后</td></tr>
+            <tr><td>推重比 r<sub>t2w</sub></td><td>—</td><td>1.9</td><td>U(1.8, 2.5)</td><td>最大推力 f<sub>max</sub></td></tr>
+            <tr><td>扭矩系数 r<sub>t2t</sub></td><td>s<sup>−2</sup></td><td>0.006</td><td>U(0.005, 0.02)</td><td>偏航反扭矩</td></tr>
+          </tbody>
+        </table></div>
+        <p>注意范围：标称值附近做的“±10 / 20 / 30%”是<b>另一组实验</b>（Table IV 第 6–8 行），Table I 里的 U(·) 是“全随机”那一组（第 11 行）。这两组不能混着引用。</p>
+      </section>
+
+      <div class="paper-part"><span>二</span>方法：怎么训</div>
+      <section class="paper-section">
+        <h2>6. PPO 与代价函数</h2>
+        <p>算法用 PPO（Garage 实现），网络 2×64 tanh，<b>不用任何辅助 PID/PD</b>。训练设置：每轮采 <b>40 条 7 s</b> 的仿真轨迹（约 4.7 分钟飞行），仿真里策略 <b>100 Hz</b>、动力学 <b>200 Hz</b>；多数策略训 <b>3000 轮</b>，带随机化的训 <b>6000 轮</b>；每个场景训 <b>5 个种子</b>，先按训练期平均位置误差选两个，再目视选更平滑的那个（作者自己承认这是主观指标）。</p>
+        <p>代价函数比上一篇多了一项姿态角：</p>
+        <div class="formula">$$c_t = \\left(\\lVert e_p\\rVert^{2} + \\alpha_v\\lVert e_v\\rVert^{2} + \\alpha_\\omega\\lVert e_\\omega\\rVert^{2} + \\alpha_a\\lVert a\\rVert^{2} + \\alpha_R\\cos^{-1}\\!\\frac{\\operatorname{Tr}R-1}{2}\\right)\\Delta t \\tag{14}$$</div>
+        <p>α<sub>R</sub> 那一项就是“当前姿态与单位姿态之间的旋转角”。整篇论文最实用的部分，就是把这几个 α 挨个拧一遍，看仿真和真机分别怎么变。</p>
+      </section>
+
+      <section class="paper-section">
+        <h2>7. 代价消融：αω 有一个很窄的窗口</h2>
+        <p>固定 α<sub>a</sub> = 0.05，扫 α<sub>ω</sub>；表中的 e<sub>h</sub> 是悬停位置误差（m）、ē<sub>θ</sub> 是忽略偏航的姿态误差（度）、f<sub>o</sub> 是滚转/俯仰 FFT 里最显著的振荡频率（Hz）。</p>
+        <div class="paper-table-wrap"><table class="paper-table compact" style="min-width:660px">
+          <thead><tr><th rowspan="2">#</th><th rowspan="2">代价参数</th><th colspan="3">RotorS（仿真）</th><th colspan="3">Crazyflie（真机）</th></tr>
+          <tr><th>e<sub>h</sub></th><th>ē<sub>θ</sub></th><th>f<sub>o</sub></th><th>e<sub>h</sub></th><th>ē<sub>θ</sub></th><th>f<sub>o</sub></th></tr></thead>
+          <tbody>
+            <tr><td>1</td><td>α<sub>ω</sub> 0.00，α<sub>a</sub> 0.05</td><td colspan="6">训练失败</td></tr>
+            <tr><td>2</td><td>α<sub>ω</sub> 0.05，α<sub>a</sub> 0.05</td><td colspan="3">No Takeoff</td><td>0.14</td><td>3.52</td><td>1.0</td></tr>
+            <tr class="ours"><td>3</td><td>α<sub>ω</sub> 0.10，α<sub>a</sub> 0.05（基线）</td><td>0.05</td><td>0.84</td><td>1.0</td><td><b>0.09</b></td><td>2.07</td><td>0.9</td></tr>
+            <tr><td>4</td><td>α<sub>ω</sub> 0.25，α<sub>a</sub> 0.05</td><td>0.05</td><td>0.02</td><td>0.7</td><td>0.21</td><td>2.59</td><td>0.6</td></tr>
+            <tr><td>5</td><td>α<sub>ω</sub> 0.50，α<sub>a</sub> 0.05</td><td>0.08</td><td>0.07</td><td>0.5</td><td>0.30</td><td>2.34</td><td>0.5</td></tr>
+            <tr><td>6</td><td>α<sub>ω</sub> 1.00，α<sub>a</sub> 0.05</td><td colspan="6">训练失败</td></tr>
+            <tr><td>7</td><td>+ α<sub>R</sub> 0.25</td><td>0.06</td><td>0.02</td><td>1.1</td><td>0.14</td><td>1.67</td><td>1.0</td></tr>
+            <tr><td>8</td><td>+ α<sub>R</sub> 0.50</td><td><b>0.04</b></td><td><b>0.01</b></td><td>0.8</td><td>0.14</td><td><b>1.51</b></td><td>0.8</td></tr>
+            <tr><td>9</td><td>α<sub>v</sub> 0.125（对照 Hwangbo 2017）</td><td>0.04</td><td>4.31</td><td>1.2</td><td>0.14</td><td>3.73</td><td>1.0</td></tr>
+          </tbody>
+        </table></div>
+        <p>读这张表的三个要点：</p>
+        <div id="p3-lab-alpha"></div>
+        <ul>
+          <li><b>α<sub>ω</sub> 有一个窗口：</b>0 会训练失败，1.0 也会失败，0.05 在仿真里直接“No Takeoff”；最后选 <b>0.1</b>，因为它在真机上的位置误差最小（0.09 m），而仿真里表现最好的 0.25 在真机上反而只有 0.21 m。<b>按仿真调参，会调错。</b></li>
+          <li><b>加姿态项 α<sub>R</sub></b> 能改善角误差并稳住偏航，但真机位置误差略微变差（0.09 → 0.14 m）。这是“姿态可控”与“位置准”的取舍。</li>
+          <li><b>加上线速度项 α<sub>v</sub></b>（也就是更接近上一篇的代价）并没有更好：参数更多、更难调，结果略差。所以本文最终用 <b>α<sub>ω</sub> = 0.1、α<sub>a</sub> = 0.05、α<sub>R</sub> = α<sub>v</sub> = 0</b>，比 Hwangbo 的代价还简单。</li>
+        </ul>
+      </section>
+
+      <section class="paper-section">
+        <h2>8. 先过一遍 sim-to-sim</h2>
+        <p>上真机之前，策略先在 <b>Gazebo + RotorS</b> 里跑一遍。这一步不是仪式：Gazebo 用 ODE 物理引擎（不是他们自己实现的牛顿–欧拉积分），RotorS 建模了被他们忽略的阻力，还自带一批没有实物对应的机型。</p>
+        <p>它的作用有两个：验证自己的仿真器没有写错；在没有实机的情况下先看策略在“更真的仿真”里会不会崩。<b>“sim-to-sim 先过，再 sim-to-real”</b>，是一个成本很低、但很多论文省略的步骤。</p>
+      </section>
+
+      <div class="paper-part"><span>三</span>结果：三架飞机上表现如何</div>
+      <section class="paper-section">
+        <h2>9. 跟踪：0.19 m 对 0.11 m</h2>
+        <p>任务是一条 5.5 s 的八字：最高 1.6 m/s、5.4 m/s²、24° 滚转，包含起飞和降落。对照组是 Crazyswarm 里手调增益的 Mellinger 控制器。</p>
+        <div class="paper-table-wrap"><table class="paper-table" style="min-width:600px">
+          <thead><tr><th>控制器</th><th>平均位置误差</th><th>说明</th></tr></thead>
+          <tbody>
+            <tr><td>Mellinger（默认增益）</td><td><b>0.11 m</b></td><td>手调非线性跟踪器，带积分记忆</td></tr>
+            <tr><td>Mellinger（无记忆）</td><td>0.20 m</td><td>把积分项增益设零</td></tr>
+            <tr><td>本文网络（T = 0.15 s）</td><td>0.19 m</td><td>没有专门训练跟踪</td></tr>
+            <tr><td>网络（忽略电机滞后）</td><td>0.21 m</td><td>经常过冲</td></tr>
+            <tr><td>网络（无传感器/电机噪声）</td><td>0.24 m</td><td>噪声建模略有帮助</td></tr>
+          </tbody>
+        </table></div>
+        <p>结论要说得准确：<b>低层策略的强项是鲁棒，不是精度</b>。它和“无记忆”的 Mellinger 打平（0.19 对 0.20），但比完整的手调跟踪器差（0.19 对 0.11）。而且网络的位置误差标准差几乎是非线性控制器的<b>两倍</b>（0.11 对 0.06）。</p>
+        <figure class="paper-figure">
+          <img src="assets/img/papers/paper4-molchanov/fig3.png" alt="八字轨迹跟踪对比" loading="lazy">
+          <figcaption><b>原文 Fig. 3</b> · Crazyflie 2.0 用不同控制器跟踪同一条八字轨迹（目标 5.5 s 一圈）。NN 与 Mellinger 的轨迹形状接近，差别在细节抖动与过冲。</figcaption>
+        </figure>
+        <div class="paper-caveat"><b>别把“competitive”读成“超越”：</b>作者的原话是“仍有竞争力的跟踪表现”，前提是<b>这个网络从没为跟踪训练过</b>。如果你要的是厘米级轨迹跟踪，这篇的结论反而支持“用经典控制器”。</div>
+      </section>
+
+      <section class="paper-section">
+        <h2>10. 一个网络，三架飞机</h2>
+        <p>同一个 Crazyflie 策略（Table IV 第 4 行）直接跑在三架飞机上：在 Crazyflie 上最好，在 Small 上也很好，在 <b>Medium 上位置误差明显变大（0.47 m）</b>——因为推重比从 1.9 跳到 2.7，而网络没见过这种“更猛”的执行器。</p>
+        <div class="paper-table-wrap"><table class="paper-table compact" style="min-width:640px">
+          <thead><tr><th rowspan="2">#</th><th rowspan="2">策略</th><th colspan="2">CF</th><th colspan="2">Small</th><th colspan="2">Medium</th></tr>
+          <tr><th>ē<sub>θ</sub></th><th>e<sub>t</sub></th><th>ē<sub>θ</sub></th><th>e<sub>t</sub></th><th>ē<sub>θ</sub></th><th>e<sub>t</sub></th></tr></thead>
+          <tbody>
+            <tr><td>1</td><td>Mellinger</td><td>1.93</td><td>0.11</td><td>1.11</td><td>0.14</td><td>0.78</td><td><b>0.04</b></td></tr>
+            <tr><td>2</td><td>Mellinger（无记忆）</td><td>3.68</td><td>0.20</td><td>1.23</td><td>0.16</td><td>5.53</td><td>0.07</td></tr>
+            <tr><td>3</td><td>Mellinger（统一增益）</td><td>3.17</td><td>0.19</td><td>1.12</td><td>0.19</td><td>5.29</td><td>0.32</td></tr>
+            <tr class="ours"><td>4</td><td>NN（Crazyflie 训练）</td><td>1.53</td><td>0.19</td><td>1.13</td><td>0.21</td><td>2.99</td><td>0.47</td></tr>
+            <tr><td>5</td><td>NN（忽略电机滞后）</td><td>1.90</td><td>0.21</td><td>0.93</td><td>0.21</td><td>2.25</td><td>0.42</td></tr>
+            <tr><td>7</td><td>NN（±20% 随机化）</td><td>1.53</td><td>0.20</td><td>1.12</td><td>0.21</td><td><b>1.67</b></td><td><b>0.33</b></td></tr>
+            <tr><td>11</td><td>NN（全随机）</td><td>1.70</td><td>0.25</td><td>1.63</td><td>0.24</td><td>1.61</td><td>0.35</td></tr>
+          </tbody>
+        </table></div>
+        <p class="paper-note">ē<sub>θ</sub> 是忽略偏航的姿态误差（度），e<sub>t</sub> 是八字轨迹平均位置误差（m）。原表还给出三架飞机的振荡频率 f<sub>o</sub>（都 ≤1.2 Hz），这里省略。</p>
+        <p><b>两个值得注意的现象：</b>① 手调的 Mellinger 换到 Medium 上反而最好（0.04 m），但把增益“统一”到三架之后崩到 0.32 m——说明<b>经典控制器跨机型的瓶颈是调参，不是算法</b>；② 学习到的策略在三架上的振荡频率都 ≤1.2 Hz，而 Mellinger 的两个变体在某些机型上到 5–6 Hz，肉眼可见地抖。</p>
+      </section>
+
+      <section class="paper-section">
+        <h2>11. 随机化到底值不值：20% 最好</h2>
+        <p>这是在标称参数周围加随机化（±10% / ±20% / ±30%），以及“只随机推重比”和“全随机”的对照。纵轴是八字轨迹的平均位置误差，越低越好。</p>
+        <figure class="paper-figure">
+          <svg viewBox="0 0 680 300" role="img" aria-labelledby="p3-et-title p3-et-desc">
+            <title id="p3-et-title">不同训练策略在三架飞机上的跟踪误差</title>
+            <desc id="p3-et-desc">Mellinger 基线在 CF/Small/Medium 上为 0.11/0.14/0.04 米；Crazyflie 训练的网络为 0.19/0.21/0.47；±20% 随机化为 0.20/0.21/0.33；±30% 为 0.23/0.24/0.33；全随机为 0.25/0.24/0.35。</desc>
+            <g stroke="var(--line)" stroke-width="1">
+              <path d="M60 250H660"/><path d="M60 170H660" stroke-dasharray="3 4"/><path d="M60 90H660" stroke-dasharray="3 4"/>
+            </g>
+            <g fill="var(--soft)" font-size="11">
+              <text x="46" y="254" text-anchor="end">0</text>
+              <text x="46" y="174" text-anchor="end">0.2</text>
+              <text x="46" y="94" text-anchor="end">0.4</text>
+              <text x="60" y="272" text-anchor="middle">Mellinger</text>
+              <text x="180" y="272" text-anchor="middle">NN 仅 CF</text>
+              <text x="300" y="272" text-anchor="middle">NN ±20%</text>
+              <text x="420" y="272" text-anchor="middle">NN ±30%</text>
+              <text x="540" y="272" text-anchor="middle">NN 全随机</text>
+            </g>
+            <g>
+              <rect x="72" y="206" width="22" height="44" rx="4" fill="var(--accent)"/><rect x="98" y="194" width="22" height="56" rx="4" fill="var(--warn)"/><rect x="124" y="234" width="22" height="16" rx="4" fill="var(--soft)"/>
+              <rect x="192" y="174" width="22" height="76" rx="4" fill="var(--accent)"/><rect x="218" y="166" width="22" height="84" rx="4" fill="var(--warn)"/><rect x="244" y="62" width="22" height="188" rx="4" fill="var(--soft)"/>
+              <rect x="312" y="170" width="22" height="80" rx="4" fill="var(--accent)"/><rect x="338" y="166" width="22" height="84" rx="4" fill="var(--warn)"/><rect x="364" y="118" width="22" height="132" rx="4" fill="var(--soft)"/>
+              <rect x="432" y="158" width="22" height="92" rx="4" fill="var(--accent)"/><rect x="458" y="154" width="22" height="96" rx="4" fill="var(--warn)"/><rect x="484" y="118" width="22" height="132" rx="4" fill="var(--soft)"/>
+              <rect x="552" y="150" width="22" height="100" rx="4" fill="var(--accent)"/><rect x="578" y="154" width="22" height="96" rx="4" fill="var(--warn)"/><rect x="604" y="110" width="22" height="140" rx="4" fill="var(--soft)"/>
+            </g>
+            <g font-size="11" fill="var(--ink)">
+              <text x="124" y="52" text-anchor="middle">0.47</text>
+              <text x="364" y="108" text-anchor="middle">0.33</text>
+              <text x="484" y="108" text-anchor="middle">0.33</text>
+            </g>
+            <g font-size="11" fill="var(--soft)">
+              <rect x="120" y="284" width="10" height="10" fill="var(--accent)"/><text x="136" y="293">CF</text>
+              <rect x="176" y="284" width="10" height="10" fill="var(--warn)"/><text x="192" y="293">Small</text>
+              <rect x="248" y="284" width="10" height="10" fill="var(--soft)"/><text x="264" y="293">Medium</text>
+            </g>
+          </svg>
+          <figcaption>按原文 Table IV 的 e<sub>t</sub> 重绘：同一策略在三架飞机上的八字轨迹平均位置误差（m）。±20% 随机化把 Medium 从 0.47 拉到 0.33，代价是 Crazyflie / Small 基本没变（0.20 / 0.21）。</figcaption>
+        </figure>
+        <div id="p3-lab-rand"></div>
+        <p>作者的结论有三层，每一层都值得抄下来：</p>
+        <ul>
+          <li><b>随机化有用，但要小：</b>±20% 最好；±10% 不够（CF 0.30、Medium 0.47），±30% 在 Small 上反而变差（ē<sub>θ</sub> 4.33°）。</li>
+          <li><b>好处不只是“随机了推重比”：</b>只随机推重比（1.5–2.5 或 1.8–2.5）效果都不如 ±20% 的整组参数随机化。</li>
+          <li><b>全随机最一致，但最不平庸地差：</b>三架都在 0.24–0.35 之间，没有短板也没有亮点。<b>“更鲁棒”和“更好”不是同一件事。</b></li>
+        </ul>
+        <div class="paper-caveat"><b>反直觉结论 #2：</b>随机化幅度不是越大越鲁棒。范围开太大，策略要为大量“永远不会遇到”的飞机留余量，反而在真实飞机上变钝。工程上的做法是：<b>先估一个大致正确的标称值，再在它周围开 20% 左右</b>。</div>
+      </section>
+
+      <section class="paper-section">
+        <h2>12. 鲁棒性：抛掷、落地、和那个“home”偏航角</h2>
+        <p>只拿 Crazyflie 训练的那个基线网络，在三架飞机上做重复抛掷。Mellinger 没有参加这项对比——它对偏离目标 0.5 m 以上的初始状态基本救不回来。</p>
+        <div class="paper-flow method">
+          <div><b>Crazyflie</b><span>全部抛掷恢复 80%；姿态变化 ≤35° 时接近 100%；落地后仍有一半以上能救回。</span></div>
+          <div><b>Small / Medium</b><span>中度抛掷 ≥90% 恢复；更猛的平均约 50%。</span></div>
+          <div><b>轻推</b><span>从悬停状态下轻推、拉扯，不会导致失败。</span></div>
+          <div><b>初速度</b><span>训练时最大 1 m/s，实测常超过 3 m/s；最极端一次约 4 m/s。</span></div>
+        </div>
+        <figure class="paper-figure">
+          <img src="assets/img/papers/paper4-molchanov/fig4.png" alt="抛掷恢复轨迹" loading="lazy">
+          <figcaption><b>原文 Fig. 4</b> · 一次从随机抛掷中恢复的轨迹，初始线速度约 4 m/s。起飞点、姿态与落点都不在训练分布里。</figcaption>
+        </figure>
+        <p>还有两个“意外发现”。第一，<b>所有策略都学出了一个偏好的偏航角</b>——虽然代价里没有任何偏航项（只有角速度项），网络还是倾向于把机头对回某个“家”的方向。作者的解释是：如果永远朝同一个方向，就不必去推理 xy 平面内的旋转对称性。第二，策略能处理<b>远高于训练分布</b>的初速度、能从地面起飞（克服了近地面气流）、能从训练初始位置盒之外飞回来。</p>
+        <div class="paper-callout"><b>这才是这篇论文最硬的结论：</b>泛化不是靠“见过所有情况”，而是靠输入表示（误差 + 旋转矩阵）和动作归一化把问题“摆正”，让分布外状态落在一个合理的邻域里。代价项调得再细，也换不来这一层。</div>
+      </section>
+
+      <div class="paper-part"><span>四</span>评价与延伸</div>
+      <section class="paper-section">
+        <h2>13. 贡献、边界与复现顺序</h2>
+        <div class="paper-table-wrap"><table class="paper-table compact" style="min-width:660px">
+          <thead><tr><th>论文主张</th><th>方法依据</th><th>实验依据</th></tr></thead>
+          <tbody>
+            <tr><td>无辅助 PD 也能训出稳定低层策略</td><td>网络直接输出归一化推力，PPO + 随机初始化</td><td>三架飞机悬停、跟踪、抛掷</td></tr>
+            <tr><td>一个策略可跨机型</td><td>归一化推力 + 状态用误差 + 旋转矩阵</td><td>Table IV：33 / 73 / 124 g 全部能飞</td></tr>
+            <tr><td>建模电机滞后与噪声只是“略有帮助”</td><td>Eq. (7)(9) 的一阶滞后与 OU 噪声</td><td>0.19 vs 0.21 m；无噪声 0.24 m</td></tr>
+            <tr><td>随机化有用但要小</td><td>标称值周围 ±20% 采样</td><td>Medium 0.47→0.33；±30% 在 Small 上变差</td></tr>
+            <tr><td>策略对分布外状态鲁棒</td><td>随机初始化 + 全姿态探索</td><td>抛掷 80–100%、落地后救回、&gt;3 m/s</td></tr>
+          </tbody>
+        </table></div>
+        <ul>
+          <li><b>贡献：</b>给出一个“无辅助控制器、跨三机型”的低层策略，并把 sim-to-real 的影响因素做成了可复用的实验表。</li>
+          <li><b>边界：</b>没有做真实的系统辨识，三架飞机的参数仍是估的；结论只对 Crazyflie 系（同一块主板、同一套固件）成立。</li>
+          <li><b>边界：</b>跟踪精度不如手调控制器，且方差更大；“competitive”是在“没有为跟踪训练过”的前提下说的。</li>
+          <li><b>边界：</b>× 构型写死在输入输出里；+ 构型、破损电机、大重心偏移都不在范围内。</li>
+          <li><b>边界：</b>Medium 的转速被人为限到 60%，这不是策略自己学出来的适配。</li>
+        </ul>
+        <p><b>复现顺序：</b>① 先把归一化推力与 × 构型的输入输出定义对齐；② 用 PPO 在无随机化、带噪声的仿真里训到能悬停；③ 加电机滞后与传感器噪声，确认不退化；④ 先过 Gazebo + RotorS；⑤ 上 Crazyflie，再依次换大飞机；⑥ 最后才开随机化，并只开到 ±20%。</p>
+      </section>
+
+
+      <section class="paper-section">
+        <h2>14. 三条 sim-to-real 路线，和这篇的位置</h2>
+        <p>把“缩小仿真与现实的差距”拆开看，其实只有三条路。这篇站在第二条上，而且用消融给出了它的边界。</p>
+        <div class="paper-table-wrap"><table class="paper-table compact" style="min-width:640px">
+          <thead><tr><th>路线</th><th>做法</th><th>代表工作</th><th>代价 / 风险</th></tr></thead>
+          <tbody>
+            <tr><td><b>① 把仿真做准</b></td><td>系统辨识、气动建模，让模型逼近真机</td><td>NeuroBEM、Neural-Fly 的建模部分</td><td>需要精密实验台；换机型要重做</td></tr>
+            <tr class="ours"><td><b>② 域随机化</b></td><td>在参数分布上训练，让策略见多识广</td><td>本文、<a href="#paper1">Learning to Fly in Seconds</a></td><td>范围要小；策略变保守，精度换鲁棒</td></tr>
+            <tr><td><b>③ 在线适应</b></td><td>用真实数据微调，或加一个自适应层</td><td>Neural-Fly、DATT、L1Quad</td><td>需要少量真实数据与安全保护</td></tr>
+          </tbody>
+        </table></div>
+        <p>本文的实验其实给出了路线 ② 的两条边界：<b>随机化幅度不是越大越好</b>（±20% 最优，全随机更一致但更差）；<b>不建模电机滞后也能飞</b>（0.19 m 对 0.21 m），说明域随机化的收益是“让策略更温和”，而不是“不给就飞不起来”。</p>
+        <div class="paper-flow method">
+          <div><b>要抗扰、要安全</b><span>先走路线 ②：把范围开小，围绕一个大致正确的标称值。</span></div>
+          <div><b>要精度</b><span>路线 ① 或 ③：要么把模型做准，要么让策略在线适应。</span></div>
+          <div><b>换机型</b><span>先确认输入输出是归一化的，否则换一架飞机就要重训。</span></div>
+          <div><b>上真机之前</b><span>先过一遍 sim-to-sim（第 8 节），成本很低。</span></div>
+        </div>
+        <p>如果想继续读：<a href="#paper3">Hwangbo 2017</a> 是这条线的起点；<a href="#paper1">Learning to Fly in Seconds</a> 把“无辅助 PD + 快速训练”做到极致；Neural-Fly 与 DATT 则分别把路线 ③ 用在抗风和精确跟踪上；如果你更想看“用模型而不是学习”的那条线，本站的 <a href="#paper2">Adaptive INDI</a> 正好是它的代表。</p>
+      </section>
+      <section class="paper-section">
+        <h2>15. 和课程内容怎么连起来</h2>
+        <div class="paper-links">
+          <a href="#c3">第 3 章 · 推力、力矩与混控</a>
+          <a href="#c4">第 4 章 · 四旋翼动力学</a>
+          <a href="#c6">第 6 章 · PX4 飞控软件</a>
+          <a href="#c7">第 7 章 · 反馈控制与 PID</a>
+          <a href="#c15">第 15 章 · 增量与自适应</a>
+          <a href="#c18">第 18 章 · 论文里的数学物理</a>
+        </div>
+        <p>和课程对照，有三处特别值得并排看：<b>①</b> 第 3 章的混控矩阵，在这里被网络“隐式”地学掉了；<b>②</b> 第 4 章的动力学，就是 Eq. (1)–(3)，只是加上了一阶执行器；<b>③</b> 第 15 章的 INDI/自适应，走的是另一条路——用在线辨识补模型误差，而这篇用<b>域随机化 + 归一化</b>把误差提前吃掉。两条路线的取舍，是第 18 章讨论的核心。</p>
+      </section>
+
+      <section class="paper-section">
+        <h2>16. 论文信息与资料</h2>
+        <p>Artem Molchanov*, Tao Chen*, Wolfgang Hönig, James A. Preiss, Nora Ayanian, Gaurav S. Sukhatme，<i>Sim-to-(Multi)-Real: Transfer of Low-Level Robust Control Policies to Multiple Quadrotors</i>，<i>IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS)</i>，2019。（* 共同一作）</p>
+        <div class="paper-links">
+          <a href="https://arxiv.org/abs/1903.04628" target="_blank" rel="noopener noreferrer">arXiv:1903.04628 ↗</a>
+          <a href="https://sites.google.com/view/sim-to-multi-quad" target="_blank" rel="noopener noreferrer">项目页与视频 ↗</a>
+        </div>
+        <p class="paper-note">本页论文插图来自 arXiv:1903.04628（原文 Fig. 2–4），版权归原作者与 IEEE，仅作带来源标注的教学引用；图注为本站翻译整理。条形图与滞后示意为按原文数据/公式重绘。表格数字取自原文 Table I、III、IV。</p>
+        <p><a href="#papers">← 返回论文精选</a></p>
+      </section>`;
+      K.controlLevels(el.querySelector('#paper4-control-levels'), {
+        value: 'act',
+        hint: '这篇是“直接给电机”那一档：策略输出归一化推力，位置、姿态、角速度环和混控全部由网络承担。对照 Hwangbo 2017，注意两者输出分别是推力和归一化电机指令——层级相近，接口不同。'
+      });
+      K.paperLabThrust(el.querySelector('#p3-lab-thrust'));
+      K.paperLabLag(el.querySelector('#p3-lab-lag'));
+      K.paperLabAlpha(el.querySelector('#p3-lab-alpha'));
+      K.paperLabRand(el.querySelector('#p3-lab-rand'));
+      K.paperToc(el);
+      K.texAll(el);
+    } });
 })();
 
 /* Course shell: routes, landing page (hero + course map), chapter route (flight-route nav), "制作中" pages.
