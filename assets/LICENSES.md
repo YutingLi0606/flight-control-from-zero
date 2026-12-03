@@ -339,3 +339,24 @@ or open-source licence is asserted for these excerpts. They are reproduced in th
 with figure-level attribution and analytical discussion. The files were cropped from the user-provided paper
 PDF; no graph traces, labels, or numerical data were substantively altered. Each figure caption on the page
 identifies the paper, authors, year, and teaching-use context, and each image links to a full-size view.
+
+
+## Learning to Fly in Seconds figures (imported 2026-12-03)
+
+Directory: `assets/img/papers/learning-to-fly/`.
+Imported from the user-provided `learning-to-fly-web-v7` package; images copied without modification.
+
+- `graphical-abstract.png`, `fig-01-taxonomy.png`, `fig-02-aac-overview.png`,
+  `fig-03-episode-return.png`, `fig-04-episode-length.png`, `fig-05-trajectories.png`,
+  `fig-06-long-exposure.png`, `table-01-training-times.png`, `table-02-ablation.png`,
+  `table-03-tracking.png`: paper figure/table extracts identified by the supplied package.
+  Source: Jonas Eschmann, Dario Albani, Giuseppe Loianno, *Learning to Fly in Seconds*,
+  IEEE Robotics and Automation Letters 9(7), 6336–6343 (2024),
+  https://doi.org/10.1109/LRA.2024.3396025.
+- `note-dynamics-equations.png`, `note-initial-distribution.png`,
+  `note-observation-noise.png`: excerpts from the supplied reading notes, not additional numbered paper figures.
+
+The supplied package does not specify redistribution licences for these third-party images;
+the site's code/content licences do not grant rights to them. Original rights remain with their owners.
+The previous `training-curve.png` and `quadrotor-axes.png` are retained as earlier note assets;
+the replacement page no longer references them.

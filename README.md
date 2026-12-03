@@ -38,13 +38,13 @@ src/
   ui_papers.js               # 论文列表与详情页的共用样式
   papers.js                  # K.addPaper 注册接口、论文列表（#papers）
   papers/
-    learning-to-fly.js       # 论文内容与交互挂载（#paper1）
+    learning-to-fly.js       # V7 论文图文内容与页内导航（#paper1）
   films/c6.js                # 正式第 6 章，复用 K.controlLevels
   c6.js                      # 旧版内容源，同样复用组件，不参与正式构建
   app.js                     # 从 K.papers 自动生成论文导航
 ```
 
-`K.controlLevels(parent, { value, hint, onComplete })` 挂载指令层级交互，返回 `.set(key)` 与 `.value`；指令键依次为 `pos / vel / acc / att / ctbr / tt / act`。第 6 章默认 `ctbr`，浏览七种指令后完成导览任务；论文页默认 `act`，帮助对照 RPM 策略所接管的控制功能。PX4 归一化电机指令与论文 RPM 指令的区别由论文内容单独说明。
+`K.controlLevels(parent, { value, hint, onComplete })` 挂载指令层级交互，返回 `.set(key)` 与 `.value`；指令键依次为 `pos / vel / acc / att / ctbr / tt / act`。第 6 章默认 `ctbr`，浏览七种指令后完成导览任务。Learning to Fly in Seconds 论文页采用 V7 的控制分类表与流程图，不挂载七档指令交互。
 
 新增论文时，在 `src/papers/` 新建一个 `.js`，调用 `K.addPaper({ id, title, description, render(el) { ... } })`。页面 ID 使用不含连字符的字母数字（例如 `paper2`），连字符留给页面内锚点。构建会自动收录这些文件，并在详情注册后加载导航；不必分别修改卡片和导航。论文图片按篇放在 `assets/img/papers/<论文目录>/`（例如 `assets/img/papers/learning-to-fly/`），构建会递归收录子目录；来源记录在 `assets/LICENSES.md`。
 
